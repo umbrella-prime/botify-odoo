@@ -16,7 +16,7 @@ const invoke = (name, args) => envelope('action.invoke', { callId: 'call_1', nam
 const event = (name, data) => envelope('event', { name, data });
 const execute = invoke('botify.odoo.execute', { grant: 'g1.payload.signature', refreshCsrf: true });
 
-async function start(frameUrl = identity.frameUrl) {
+async function start(frameUrl = identity.frameUrl, { cookie = '' } = {}) {
   const requests = [];
   const replies = [];
   const actions = [];
@@ -105,6 +105,7 @@ async function start(frameUrl = identity.frameUrl) {
     head: element('head'),
     body: element('body'),
     documentElement: { lang: 'en-US' },
+    cookie,
     createElement: element,
     createElementNS: (_namespace, tag) => element(tag),
   };
@@ -118,6 +119,8 @@ async function start(frameUrl = identity.frameUrl) {
   });
   const bus = new EventTarget();
   const busService = { subscribe() {}, start() {} };
+  const hotkeys = [];
+  const hotkey = { add: (key, callback, options) => hotkeys.push({ key, callback, options }) };
   const action = { doAction: (value) => actions.push(value) };
   const imports = {
     '@web/core/browser/browser': { browser: { fetch, setInterval() {} } },
@@ -143,6 +146,7 @@ async function start(frameUrl = identity.frameUrl) {
     {
       action,
       bus_service: busService,
+      hotkey,
     },
   );
   const message = async (data, { origin = frameOrigin, source = frameWindow } = {}) => {
@@ -152,6 +156,9 @@ async function start(frameUrl = identity.frameUrl) {
   return {
     service,
     readLook: addon.namespace.readLook,
+    dockWidth: addon.namespace.dockWidth,
+    document,
+    hotkeys,
     children,
     actions,
     requests,
@@ -195,8 +202,10 @@ test('mounts only a cross-origin frame and initializes it with the widget assert
         },
         actions: [],
         open: false,
+        host: { scheme: 'light', dock: true },
       }),
     },
+    { origin: frameOrigin, message: envelope('layout', { docked: false }) },
     { origin: frameOrigin, message: envelope('notifications', { events: ['n1.event.signature'] }) },
   ]);
 });
@@ -293,8 +302,8 @@ test('relays refresh, grants, acknowledgments and toggle with host-owned credent
 
 /** The launcher as drawn: host side and variables, classes, glyph path and label text. */
 function drawn(children) {
-  const host = children.find(({ tag }) => tag === 'div');
-  const launcher = children.find(({ tag }) => tag === 'button');
+  const host = children.find(({ attributes }) => 'data-botify-widget' in attributes);
+  const launcher = children.find(({ className }) => className.split(' ').includes('launcher'));
   const [glyph, ...rest] = launcher.childNodes;
   const label = rest.find(({ className }) => className === 'text');
   return {
@@ -318,6 +327,7 @@ const DEFAULT_VARS = {
   '--bw-ox': '20px',
   '--bw-oy': '20px',
   '--bw-width': '380px',
+  '--bw-dock': '420px',
 };
 
 test('draws the website default launcher until the frame sends a look', async () => {
@@ -326,7 +336,7 @@ test('draws the website default launcher until the frame sends a look', async ()
   assert.deepEqual(before, {
     host: 'o_botify_widget o_botify_right',
     vars: DEFAULT_VARS,
-    launcher: 'launcher enter',
+    launcher: 'launcher movable enter',
     glyph: CHAT,
     label: null,
     innerHTML: undefined,
@@ -371,8 +381,9 @@ test('follows the widget studio look the frame sends', async () => {
     '--bw-ox': '24px',
     '--bw-oy': '24px',
     '--bw-width': '440px',
+    '--bw-dock': '420px',
   });
-  assert.equal(look.launcher, 'launcher pill no-mobile enter pulse');
+  assert.equal(look.launcher, 'launcher pill no-mobile movable enter pulse');
   assert.equal(look.label, 'اسألني');
   // Open: the close glyph, no label, the panel shown (on the launcher's side, by host class).
   service.toggle();
@@ -404,7 +415,8 @@ test('ignores or clamps a hostile look and never injects markup', async () => {
   const look = drawn(children);
   assert.equal(look.host, 'o_botify_widget o_botify_right');
   assert.deepEqual(look.vars, { ...DEFAULT_VARS, '--bw-radius': '0px', '--bw-ox': '120px' });
-  assert.equal(look.launcher, 'launcher enter');
+  // An avatar from any origin but the Botify frame's is drawn as the icon: Odoo fetches nothing else.
+  assert.equal(look.launcher, 'launcher movable enter');
   assert.equal(look.glyph, CHAT);
   assert.equal(look.innerHTML, undefined);
   assert.doesNotMatch(JSON.stringify(look.vars), /url|;|evil/);
@@ -424,4 +436,102 @@ test('ignores or clamps a hostile look and never injects markup', async () => {
   await message(envelope('look', 'nonsense'));
   assert.equal(drawn(children).host, 'o_botify_widget o_botify_right');
   assert.equal(drawn(children).vars['--bw-primary'], '#4f46e5');
+});
+
+test('draws the avatar only from the Botify frame origin, and the online dot', async () => {
+  const { children, message } = await start();
+  await message(envelope('ready', null));
+  await message(
+    envelope('look', {
+      style: 'avatar',
+      avatarUrl: `${frameOrigin}/widget/v1/sites/x/avatar`,
+      online: true,
+    }),
+  );
+  const launcher = children.find(({ className }) => className.split(' ').includes('launcher'));
+  assert.equal(launcher.childNodes[0].tag, 'img');
+  assert.equal(launcher.childNodes[0].src, `${frameOrigin}/widget/v1/sites/x/avatar`);
+  assert.equal(launcher.classList.contains('picture'), true);
+  assert.equal(
+    launcher.childNodes.some(({ className }) => className === 'dot'),
+    true,
+  );
+  await message(envelope('look', { style: 'avatar', avatarUrl: 'https://evil.test/a.png' }));
+  assert.equal(launcher.childNodes[0].tag, 'svg');
+});
+
+test('reads every launcher and behaviour setting, and clamps them', async () => {
+  const { readLook } = await start();
+  const look = readLook({
+    draggable: false,
+    teaser: '  Need a hand?  ',
+    autoOpenSeconds: 999,
+    online: true,
+    mode: 'dark',
+    title: 'Sara',
+    avatarUrl: 'javascript:alert(1)',
+  });
+  assert.equal(look.draggable, false);
+  assert.equal(look.teaser, 'Need a hand?');
+  assert.equal(look.autoOpenSeconds, 120);
+  assert.equal(look.online, true);
+  assert.equal(look.mode, 'dark');
+  assert.equal(look.title, 'Sara');
+  assert.equal(look.avatarUrl, null);
+  assert.equal(readLook({ mode: 'neon' }).mode, 'auto');
+});
+
+test("an auto look follows Odoo's dark mode", async () => {
+  const { children, message, replies } = await start(identity.frameUrl, {
+    cookie: 'frontend_lang=en_US; color_scheme=dark',
+  });
+  await message(envelope('ready', null));
+  assert.deepEqual(replies[0].message.payload.host, { scheme: 'dark', dock: true });
+  const host = children.find(({ attributes }) => 'data-botify-widget' in attributes);
+  await message(envelope('look', { mode: 'auto' }));
+  assert.equal(host.classList.contains('o_botify_dark'), true);
+  await message(envelope('look', { mode: 'light' }));
+  assert.equal(host.classList.contains('o_botify_dark'), false);
+});
+
+test('docks the panel beside Odoo when the frame asks, and tells the frame', async () => {
+  const { children, document, message, replies, service, dockWidth } = await start();
+  await message(envelope('ready', null));
+  const host = children.find(({ attributes }) => 'data-botify-widget' in attributes);
+  await message(envelope('layout', { docked: 'yes' }));
+  await message(envelope('layout', { docked: true, extra: 1 }));
+  assert.equal(host.classList.contains('o_botify_docked'), false);
+  await message(envelope('layout', { docked: true }));
+  assert.equal(host.classList.contains('o_botify_docked'), true);
+  assert.deepEqual(replies.at(-1).message, envelope('layout', { docked: true }));
+  // Odoo's content makes room only while the docked chat is open.
+  assert.equal(document.body.classList.contains('o_botify_docked_body'), false);
+  service.toggle();
+  assert.equal(document.body.classList.contains('o_botify_docked_body'), true);
+  service.toggle();
+  assert.equal(document.body.classList.contains('o_botify_docked_body'), false);
+  assert.equal(dockWidth(10, 1600), 320);
+  assert.equal(dockWidth(5000, 1600), 1120);
+  assert.equal(dockWidth(Number.NaN, 1600), 420);
+});
+
+test('sends the selected list records with the page, only for that model', async () => {
+  const { bus, message, replies } = await start();
+  await message(envelope('ready', null));
+  const select = (detail) => bus.dispatchEvent(new CustomEvent('BOTIFY:SELECTION', { detail }));
+  select({ model: null, ids: [1] });
+  select({ model: 'sale.order', ids: [3, 4, -1, 'x'] });
+  // The page is not on sale.order (the router stub has no model): nothing selected is claimed.
+  assert.equal(replies.at(-1).message.type, 'context');
+  assert.equal(replies.at(-1).message.payload.odoo.selectedIds, undefined);
+});
+
+test('opens and closes from anywhere with Alt+Shift+B', async () => {
+  const { children, hotkeys } = await start();
+  assert.equal(hotkeys.length, 1);
+  assert.equal(hotkeys[0].key, 'alt+shift+b');
+  assert.deepEqual({ ...hotkeys[0].options }, { global: true, bypassEditableProtection: true });
+  const frame = children.find(({ tag }) => tag === 'iframe');
+  hotkeys[0].callback();
+  assert.equal(frame.classList.contains('open'), true);
 });
