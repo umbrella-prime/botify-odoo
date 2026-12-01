@@ -43,6 +43,26 @@ const config = { siteKey, title: 'Botify', locale: 'en' };
  * pending; `server.expired` lists assertions Botify refuses as expired (`true`: every one).
  */
 async function openOdoo(browser, { events = [], expired = [], look = null } = {}) {
+  // The session's config carries the same look the frame page embeds (one source).
+  const siteConfig = look
+    ? {
+        ...config,
+        theme: {
+          primary: look.primary,
+          radius: look.radius,
+          position: look.position,
+          width: look.width,
+        },
+        launcher: {
+          style: look.style,
+          icon: look.icon,
+          label: look.label,
+          size: look.size,
+          offsetX: look.offsetX,
+          offsetY: look.offsetY,
+        },
+      }
+    : config;
   const server = { events, unread: events.length, expired, assertions: 0, botifyGets: [] };
   const refused = (assertion) => server.expired === true || server.expired.includes(assertion);
   const context = await browser.newContext({ serviceWorkers: 'block' });
@@ -150,11 +170,11 @@ async function openOdoo(browser, { events = [], expired = [], look = null } = {}
               visitorId: 'visitor',
               sessionId: 'session',
               identity: { level: 'verified', name: 'Employee' },
-              config,
+              config: siteConfig,
             },
           });
         case '/widget/v1/config':
-          return route.fulfill({ json: config });
+          return route.fulfill({ json: siteConfig });
         case '/widget/v1/notifications':
           notifies.push(route.request().postDataJSON());
           return route.fulfill({ json: { acks: [], unread: server.unread } });

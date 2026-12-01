@@ -228,6 +228,18 @@ msgid "Open Botify chat"
 msgstr ""
 
 #. module: botify_agent
+#. odoo-javascript
+#: code:addons/botify_agent/static/src/botify_service.js:0
+msgid "Dismiss"
+msgstr ""
+
+#. module: botify_agent
+#. odoo-javascript
+#: code:addons/botify_agent/static/src/botify_service.js:0
+msgid "Resize the Botify chat"
+msgstr ""
+
+#. module: botify_agent
 #: model:ir.module.module,shortdesc:base.module_botify_agent
 #: model:ir.ui.menu,name:botify_agent.menu_botify_root
 #: model_terms:ir.ui.view,arch_db:botify_agent.res_config_settings_view_form

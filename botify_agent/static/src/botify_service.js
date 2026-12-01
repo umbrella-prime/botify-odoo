@@ -62,8 +62,9 @@ function isAck(data) {
 
 /**
  * The launcher's look. The Botify frame sends the installation's widget studio
- * settings in a `look` message; only these keys are read, each validated, and
- * anything else keeps the default (the website widget's default look).
+ * settings in a `look` message (at load, and again after a studio save); only
+ * these keys are read, each validated, and anything else keeps the default
+ * (the website widget's default look).
  */
 const DEFAULT_LOOK = Object.freeze({
   primary: '#4f46e5',
@@ -78,21 +79,44 @@ const DEFAULT_LOOK = Object.freeze({
   offsetY: 20,
   hideOnMobile: false,
   animation: 'none',
+  draggable: true,
+  teaser: '',
+  autoOpenSeconds: 0,
+  online: false,
+  mode: 'auto',
+  title: '',
+  avatarUrl: null,
 });
 const LOOK_ENUMS = {
   position: ['right', 'left'],
   width: ['compact', 'regular', 'wide'],
-  style: ['icon', 'label'],
+  style: ['icon', 'label', 'avatar'],
   icon: ['chat', 'sparkle', 'help', 'headset'],
   size: ['sm', 'md', 'lg'],
   animation: ['none', 'pulse', 'bounce'],
+  mode: ['light', 'dark', 'auto'],
 };
-/** The domain schema's ranges (`WidgetThemeSchema`, `WidgetLauncherSchema`). */
-const LOOK_RANGES = { radius: [0, 24], offsetX: [0, 120], offsetY: [0, 120] };
-const MAX_LABEL = 60;
+/** The domain schema's ranges (`WidgetThemeSchema`, `WidgetLauncherSchema`, `WidgetBehaviorSchema`). */
+const LOOK_RANGES = {
+  radius: [0, 24],
+  offsetX: [0, 120],
+  offsetY: [0, 120],
+  autoOpenSeconds: [0, 120],
+};
+const LOOK_TEXTS = { label: 60, teaser: 80, title: 60 };
+const LOOK_FLAGS = ['hideOnMobile', 'draggable', 'online'];
 /** The website launcher's sizes (`loader.ts`). */
 const LAUNCHER_PX = { sm: 48, md: 56, lg: 64 };
 const PANEL_PX = { compact: 340, regular: 380, wide: 440 };
+const DOCK_MIN = 320;
+const DOCK_DEFAULT = 420;
+/** A press that travels less than this is a click, not a drag (`loader.ts`). */
+const DRAG_THRESHOLD_PX = 6;
+const EDGE_PX = 8;
+/** Opens and closes the chat from anywhere in Odoo. */
+const SHORTCUT = 'alt+shift+b';
+/** The selection a list may report: enough for "the selected records", within the 4 KB context. */
+const MAX_SELECTED = 200;
 /** Launcher glyphs (24×24, filled), as on the website. */
 const ICONS = {
   chat: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z',
@@ -122,9 +146,65 @@ export function readLook(value) {
       look[key] = Math.min(max, Math.max(min, Math.round(number)));
     }
   }
-  if (typeof field('hideOnMobile') === 'boolean') look.hideOnMobile = field('hideOnMobile');
-  if (typeof field('label') === 'string') look.label = field('label').trim().slice(0, MAX_LABEL);
+  for (const key of LOOK_FLAGS) {
+    if (typeof field(key) === 'boolean') look[key] = field(key);
+  }
+  for (const [key, max] of Object.entries(LOOK_TEXTS)) {
+    if (typeof field(key) === 'string') look[key] = field(key).trim().slice(0, max);
+  }
+  // Only an http(s) picture without characters that could leave a URL; the origin is checked on use.
+  const avatar = field('avatarUrl');
+  if (
+    typeof avatar === 'string' &&
+    avatar.length <= 2048 &&
+    /^https?:\/\/[^\s"'()<>\\]+$/.test(avatar)
+  ) {
+    look.avatarUrl = avatar;
+  }
   return look;
+}
+
+/** Odoo's own colour scheme: its dark mode is the `color_scheme` cookie. */
+function odooScheme() {
+  return /(?:^|;\s*)color_scheme=dark(?:;|$)/.test(document.cookie || '') ? 'dark' : 'light';
+}
+
+/** Storage that may be blocked: reads fall back, writes are best effort. */
+function stored(storage, key, fallback) {
+  try {
+    const value = JSON.parse(storage?.getItem(key) ?? 'null');
+    return value ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function store(storage, key, value) {
+  try {
+    storage?.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage blocked: lasts for this page view.
+  }
+}
+
+/** A dragged launcher's spot: the screen side it settled on and its height above the bottom. */
+export function readSpot(value) {
+  if (Object.prototype.toString.call(value) !== '[object Object]') return null;
+  const { side, y } = value;
+  if ((side !== 'left' && side !== 'right') || typeof y !== 'number' || !Number.isFinite(y)) {
+    return null;
+  }
+  return { side, y: Math.max(0, Math.round(y)) };
+}
+
+/** The docked panel's width: kept between a usable chat and most of the screen. */
+function dockMax(viewport) {
+  return Math.max(DOCK_MIN, Math.round(viewport * 0.7));
+}
+export function dockWidth(value, viewport) {
+  const max = dockMax(viewport);
+  const width =
+    typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : DOCK_DEFAULT;
+  return Math.min(max, Math.max(DOCK_MIN, width));
 }
 
 /** Text on the primary colour: white while it keeps a 3:1 contrast, else dark ink (`look.ts`). */
@@ -208,7 +288,7 @@ async function refreshCsrfToken() {
  * router (debounced, and without a ROUTE_CHANGE). The router alone is for
  * back/forward and in-app `<a href>` navigations.
  */
-function pageContext(actionService) {
+function pageContext(actionService, selection) {
   const route = router.current || {};
   const controller = actionService.currentController;
   const ctrl = controller?.state || {};
@@ -229,19 +309,25 @@ function pageContext(actionService) {
       action: actionKey ?? null,
       ...(name ? { name: String(name).slice(0, 120) } : {}),
       ...(view ? { view: String(view).slice(0, 32) } : {}),
+      // Records ticked in this list (the list reports them; another screen's never count).
+      ...(selection?.model === model && selection.ids.length > 0 && !id
+        ? { selectedIds: selection.ids.slice(0, MAX_SELECTED) }
+        : {}),
       activeCompanies,
     },
   };
-  // Keep the selection's IDs if its names would exceed the widget's 4 KB context limit.
-  if (new TextEncoder().encode(JSON.stringify(context)).length > 4096) {
-    context.odoo.activeCompanies = activeCompanies.map(({ id }) => ({ id }));
+  const size = () => new TextEncoder().encode(JSON.stringify(context)).length;
+  // Keep the companies' IDs, then fewer selected IDs, within the widget's 4 KB context limit.
+  if (size() > 4096) context.odoo.activeCompanies = activeCompanies.map(({ id }) => ({ id }));
+  if (size() > 4096 && context.odoo.selectedIds) {
+    context.odoo.selectedIds = context.odoo.selectedIds.slice(0, 20);
   }
   return context;
 }
 
 export const botifyAgentService = {
-  dependencies: ['action', 'bus_service'],
-  async start(env, { action, bus_service }) {
+  dependencies: ['action', 'bus_service', 'hotkey'],
+  async start(env, { action, bus_service, hotkey }) {
     const unavailable = { available: false, toggle() {} };
     if (!(await user.hasGroup('botify_agent.group_botify_user'))) {
       return unavailable;
@@ -273,16 +359,124 @@ export const botifyAgentService = {
     const launcher = document.createElement('button');
     launcher.type = 'button';
     launcher.setAttribute('aria-controls', frame.id);
+    launcher.setAttribute('aria-keyshortcuts', 'Alt+Shift+B');
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.hidden = true;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.setAttribute('aria-hidden', 'true');
+    // The docked panel's inline-start edge: drag (or arrow keys) to resize.
+    const grip = document.createElement('div');
+    grip.className = 'grip';
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'vertical');
+    grip.setAttribute('aria-controls', frame.id);
+    grip.setAttribute('aria-label', _t('Resize the Botify chat'));
+    grip.tabIndex = 0;
+
+    const session = browser.sessionStorage;
+    const local = browser.localStorage;
+    const autoOpenKey = `botify:auto-open:${siteKey}`;
+    const teaserKey = `botify:teaser-dismissed:${siteKey}`;
+    const spotKey = `botify:spot:${siteKey}`;
+    const dockKey = `botify:dock:${siteKey}`;
 
     let look = DEFAULT_LOOK;
+    let lookSeen = false;
     let open = false;
     let ready = false;
     let entering = true;
-    /** Draws launcher and panel from the validated look: only CSS variables and classes. */
+    let spot = readSpot(stored(local, spotKey, null));
+    const dockState = stored(local, dockKey, {});
+    let docked = dockState?.docked === true;
+    let width = dockWidth(dockState?.width, window.innerWidth || 1280);
+    let teaser = null;
+    let teasing = false;
+    let teaserDismissed = stored(session, teaserKey, false) === true;
+    let timers = [];
+    let drag = null;
+    let swallowClick = false;
+    /** The records ticked in the current list, as the list reported them. */
+    let selection = null;
+
+    /** The look as placed on this page: a dragged spot wins while the site allows dragging. */
+    const placed = () => {
+      if (!spot || !look.draggable) return look;
+      const size = LAUNCHER_PX[look.size];
+      const y = Math.min(spot.y, Math.max(EDGE_PX, (window.innerHeight || 800) - size - EDGE_PX));
+      return { ...look, position: spot.side, offsetY: y };
+    };
+    const dark = () => look.mode === 'dark' || (look.mode === 'auto' && odooScheme() === 'dark');
+    /** The avatar picture, only from the Botify frame's own origin (no other host is contacted). */
+    const avatar = () => {
+      if (look.style !== 'avatar' || !look.avatarUrl) return null;
+      try {
+        return new URL(look.avatarUrl).origin === url.origin ? look.avatarUrl : null;
+      } catch {
+        return null;
+      }
+    };
+    const glyph = () => {
+      const picture = open ? null : avatar();
+      if (!picture) return icon(open ? CLOSE_ICON : ICONS[look.icon]);
+      const img = document.createElement('img');
+      img.className = 'face';
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.src = picture;
+      img.addEventListener('error', () => {
+        launcher.classList.remove('picture');
+        img.replaceWith(icon(ICONS[look.icon]));
+      });
+      return img;
+    };
+
+    const dismissTeaser = () => {
+      teasing = false;
+      teaserDismissed = true;
+      store(session, teaserKey, true);
+      render();
+      launcher.focus();
+    };
+    /** The teaser bubble beside the closed launcher: name and message, plain text, and a ×. */
+    const drawTeaser = (shown) => {
+      if (!teasing || open || docked || !look.teaser) {
+        teaser?.remove();
+        teaser = null;
+        return;
+      }
+      if (!teaser) {
+        teaser = document.createElement('div');
+        const openButton = document.createElement('button');
+        openButton.type = 'button';
+        openButton.className = 'teaser-open';
+        openButton.addEventListener('click', () => setOpen(true, true));
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'teaser-close';
+        close.setAttribute('aria-label', _t('Dismiss'));
+        close.title = _t('Dismiss');
+        close.addEventListener('click', dismissTeaser);
+        close.appendChild(icon(CLOSE_ICON));
+        teaser.append(openButton, close);
+        host.appendChild(teaser);
+      }
+      const name = document.createElement('span');
+      name.className = 'teaser-name';
+      name.textContent = look.title;
+      const text = document.createElement('span');
+      text.className = 'teaser-text';
+      text.dir = 'auto';
+      text.textContent = look.teaser;
+      teaser.firstChild.replaceChildren(...(look.title ? [name] : []), text);
+      teaser.className = `teaser ${shown.position}`;
+      teaser.classList.toggle('no-mobile', look.hideOnMobile);
+    };
+
+    /** Draws launcher, teaser and panel from the validated look: only CSS variables and classes. */
     const render = () => {
+      const shown = placed();
       const vars = {
         '--bw-primary': look.primary,
         '--bw-on-primary': onColor(look.primary),
@@ -291,22 +485,37 @@ export const botifyAgentService = {
         '--bw-radius': `${look.radius}px`,
         '--bw-size': `${LAUNCHER_PX[look.size]}px`,
         '--bw-ox': `${look.offsetX}px`,
-        '--bw-oy': `${look.offsetY}px`,
+        '--bw-oy': `${shown.offsetY}px`,
         '--bw-width': `${PANEL_PX[look.width]}px`,
+        '--bw-dock': `${width}px`,
       };
       for (const [name, value] of Object.entries(vars)) host.style.setProperty(name, value);
-      host.className = `o_botify_widget o_botify_${look.position}`;
+      host.className = `o_botify_widget o_botify_${shown.position}`;
+      host.classList.toggle('o_botify_dark', dark());
+      host.classList.toggle('o_botify_docked', docked);
+      host.classList.toggle('o_botify_open', open);
+      // Odoo's content makes room for an open docked panel.
+      document.body.classList.toggle('o_botify_docked_body', docked && open);
+      document.documentElement.style?.setProperty?.('--o-botify-dock', `${width}px`);
+      const drop = shown.offsetY + LAUNCHER_PX[look.size] / 2 > (window.innerHeight || 800) / 2;
       frame.classList.toggle('open', open);
+      frame.classList.toggle('drop', drop && !docked);
       frame.setAttribute('aria-hidden', String(!open));
+      grip.setAttribute('aria-valuemin', String(DOCK_MIN));
+      grip.setAttribute('aria-valuemax', String(dockMax(window.innerWidth || 1280)));
+      grip.setAttribute('aria-valuenow', String(width));
       const text = look.style === 'label' && look.label && !open ? look.label : null;
       launcher.className = 'launcher';
       launcher.classList.toggle('pill', text !== null);
       launcher.classList.toggle('open', open);
       launcher.classList.toggle('no-mobile', look.hideOnMobile);
+      launcher.classList.toggle('movable', look.draggable && !open);
       launcher.classList.toggle('enter', entering);
       launcher.classList.toggle('bounce', look.animation === 'bounce');
       launcher.classList.toggle('pulse', look.animation === 'pulse' && !open);
-      const nodes = [icon(open ? CLOSE_ICON : ICONS[look.icon])];
+      const face = glyph();
+      launcher.classList.toggle('picture', !open && avatar() !== null);
+      const nodes = [face];
       if (text) {
         const span = document.createElement('span');
         span.className = 'text';
@@ -314,9 +523,11 @@ export const botifyAgentService = {
         span.textContent = text;
         nodes.push(span);
       }
+      if (look.online && !open) nodes.push(dot);
       launcher.replaceChildren(...nodes, badge);
       launcher.setAttribute('aria-expanded', String(open));
       launcher.setAttribute('aria-label', open ? _t('Close Botify chat') : _t('Open Botify chat'));
+      drawTeaser(shown);
     };
     launcher.addEventListener('animationend', () => {
       entering = false;
@@ -327,16 +538,121 @@ export const botifyAgentService = {
       if (ready)
         frame.contentWindow?.postMessage({ botify: PROTOCOL_VERSION, type, payload }, url.origin);
     };
-    const setOpen = (next) => {
+    /** Auto-open is once per browser session, and never after the employee opened or closed it. */
+    const markAutoOpen = () => store(session, autoOpenKey, true);
+    /** `tell`: the change came from Odoo's side, so the frame hears of it. */
+    const setOpen = (next, tell = false) => {
+      if (next === open) return;
       open = next;
+      markAutoOpen();
+      if (open) teasing = false;
       render();
+      if (tell) post(open ? 'open' : 'close', null);
       if (!open) launcher.focus();
     };
-    const toggle = () => {
-      setOpen(!open);
-      post(open ? 'open' : 'close', null);
+    const toggle = () => setOpen(!open, true);
+    launcher.addEventListener('click', () => {
+      if (swallowClick) return;
+      toggle();
+    });
+
+    const setDocked = (next) => {
+      docked = next;
+      store(local, dockKey, { docked, width });
+      render();
+      post('layout', { docked });
     };
-    launcher.addEventListener('click', toggle);
+    const resize = (next) => {
+      width = dockWidth(next, window.innerWidth || 1280);
+      render();
+    };
+    // Odoo marks a right-to-left language on the body (`o_rtl`), not on <html dir>.
+    const rtl = () =>
+      document.body.classList.contains('o_rtl') || document.documentElement.dir === 'rtl';
+    grip.addEventListener('pointerdown', (event) => {
+      grip.setPointerCapture?.(event.pointerId);
+      host.classList.add('o_botify_resizing');
+    });
+    grip.addEventListener('pointermove', (event) => {
+      if (!grip.hasPointerCapture?.(event.pointerId)) return;
+      resize(rtl() ? event.clientX : (window.innerWidth || 1280) - event.clientX);
+    });
+    const endResize = (event) => {
+      if (grip.hasPointerCapture?.(event.pointerId)) grip.releasePointerCapture(event.pointerId);
+      host.classList.remove('o_botify_resizing');
+      store(local, dockKey, { docked, width });
+    };
+    grip.addEventListener('pointerup', endResize);
+    grip.addEventListener('pointercancel', endResize);
+    grip.addEventListener('keydown', (event) => {
+      const step = { ArrowLeft: 24, ArrowRight: -24 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      resize(width + (rtl() ? -step : step));
+      store(local, dockKey, { docked, width });
+    });
+
+    // A launcher the employee may move (`launcher.draggable`), as on websites.
+    launcher.addEventListener('pointerdown', (event) => {
+      if (!look.draggable || open || event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
+      launcher.setPointerCapture?.(event.pointerId);
+    });
+    launcher.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moving && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.moving = true;
+      launcher.classList.add('dragging');
+      launcher.style.transform = `translate(${dx}px, ${dy}px)`;
+    });
+    const endDrag = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const moving = drag.moving;
+      drag = null;
+      if (launcher.hasPointerCapture?.(event.pointerId))
+        launcher.releasePointerCapture(event.pointerId);
+      if (!moving) return;
+      const box = launcher.getBoundingClientRect();
+      launcher.style.transform = '';
+      launcher.classList.remove('dragging');
+      if (event.type === 'pointercancel') return;
+      swallowClick = true;
+      browser.setTimeout(() => {
+        swallowClick = false;
+      }, 0);
+      // Odoo mirrors its stylesheets for RTL languages, so a side is the mirror there.
+      const onLeft = box.left + box.width / 2 < window.innerWidth / 2;
+      const side = onLeft !== rtl() ? 'left' : 'right';
+      const y = Math.min(
+        Math.max(window.innerHeight - box.bottom, EDGE_PX),
+        window.innerHeight - box.height - EDGE_PX,
+      );
+      spot = { side, y: Math.round(y) };
+      store(local, spotKey, spot);
+      render();
+    };
+    launcher.addEventListener('pointerup', endDrag);
+    launcher.addEventListener('pointercancel', endDrag);
+
+    /** A look arrived: (re)schedule the teaser and auto-open its settings ask for. */
+    const schedule = () => {
+      for (const timer of timers) browser.clearTimeout?.(timer);
+      timers = [];
+      if (look.teaser && !teaserDismissed && !open && !lookSeen) {
+        timers.push(
+          browser.setTimeout(() => {
+            teasing = !open && !teaserDismissed;
+            render();
+          }, 3000),
+        );
+      }
+      if (look.autoOpenSeconds > 0 && stored(session, autoOpenKey, false) !== true) {
+        timers.push(browser.setTimeout(() => setOpen(true, true), look.autoOpenSeconds * 1000));
+      }
+      lookSeen = true;
+    };
 
     const freshAssertion = async () => {
       const fresh = await call(IDENTITY, {});
@@ -376,8 +692,16 @@ export const botifyAgentService = {
 
     // Untrusted page data for the agent, never authority. Odoo reloads on company switches.
     const setContext = () => {
-      if (ready) post('context', pageContext(action));
+      if (ready) post('context', pageContext(action, selection));
     };
+    // A list reports its ticked records (`botify_selection.js`); only IDs, capped.
+    env.bus.addEventListener('BOTIFY:SELECTION', ({ detail }) => {
+      const ids = Array.isArray(detail?.ids)
+        ? detail.ids.filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, MAX_SELECTED)
+        : [];
+      selection = typeof detail?.model === 'string' ? { model: detail.model, ids } : null;
+      setContext();
+    });
     // Back/forward and internal <a href> clicks.
     routerBus.addEventListener('ROUTE_CHANGE', setContext);
     // App/menu doAction: controller is committed here; the router push is later.
@@ -414,10 +738,13 @@ export const botifyAgentService = {
         siteKey,
         locale: lang.startsWith('ar') ? 'ar' : lang.startsWith('en') ? 'en' : null,
         identity: { assertion },
-        context: pageContext(action),
+        context: pageContext(action, selection),
         actions: [],
         open,
+        // An `auto` look follows Odoo's own dark mode; the frame offers docking.
+        host: { scheme: odooScheme(), dock: true },
       });
+      post('layout', { docked });
       relay();
     };
     const onFrameEvent = async (payload) => {
@@ -427,6 +754,16 @@ export const botifyAgentService = {
         if (assertion) post('identify', { assertion });
       } else if (payload.name === 'notifications.acked' && isAck(payload.data)) {
         await call(ACK, { acks: payload.data.acks });
+      }
+    };
+    const showUnread = (payload) => {
+      if (
+        hasKeys(payload, ['count']) &&
+        Number.isSafeInteger(payload.count) &&
+        payload.count >= 0
+      ) {
+        badge.textContent = String(payload.count);
+        badge.hidden = payload.count === 0;
       }
     };
     const onFrame = async ({ type, payload }) => {
@@ -445,19 +782,18 @@ export const botifyAgentService = {
         case 'state':
           if (hasKeys(payload, ['open']) && payload.open === false && open) setOpen(false);
           break;
+        case 'layout':
+          if (hasKeys(payload, ['docked']) && typeof payload.docked === 'boolean') {
+            setDocked(payload.docked);
+          }
+          break;
         case 'look':
           look = readLook(payload);
           render();
+          schedule();
           break;
         case 'unread':
-          if (
-            hasKeys(payload, ['count']) &&
-            Number.isSafeInteger(payload.count) &&
-            payload.count >= 0
-          ) {
-            badge.textContent = String(payload.count);
-            badge.hidden = payload.count === 0;
-          }
+          showUnread(payload);
           break;
       }
     };
@@ -481,9 +817,12 @@ export const botifyAgentService = {
     bus_service.start();
     browser.setInterval(relay, RETRY_MS);
 
+    // Opens and closes the chat from anywhere in Odoo, even while typing in a field.
+    hotkey?.add(SHORTCUT, toggle, { global: true, bypassEditableProtection: true });
+
     frame.src = url.href;
     render();
-    host.append(frame, launcher);
+    host.append(frame, grip, launcher);
     document.body.appendChild(host);
     return { available: true, toggle };
   },

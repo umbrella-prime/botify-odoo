@@ -35,9 +35,21 @@ questions to hello@umbrellaprime.sa.
 2. In Odoo **Settings, Botify Agent**, paste the three values, tick **Botify agent**, and choose which kinds of change
    to allow (they must also be allowed in Botify).
 3. Add employees to the group **Botify Agent user**. They see the Botify chat button after reloading Odoo.
-4. Optional: in Botify, change how the chat button looks (colour, side, size, icon or label, distance from the edge)
-   in the widget studio of this Odoo installation. Odoo shows the new look after a reload.
-5. If your Odoo sends a Content Security Policy, allow the Botify API origin in `frame-src`.
+4. Optional: in Botify, style the chat in the assistant's widget studio. Odoo shows every setting of the website
+   chat: colours, light, dark or automatic mode (automatic follows Odoo's dark mode), font, header and bubbles, the
+   chat button (icon, label or picture, size, side, distance from the edge, dragging, animation, teaser), auto-open,
+   online status, times, title, greeting, placeholder, suggested questions and language. An open chat picks up a
+   change within seconds; the chat button changes after the next reload.
+5. If your Odoo sends a Content Security Policy, allow the Botify API origin in `frame-src` (and in `img-src` for a
+   picture chat button).
+
+## Use
+
+- The chat button opens the chat; **Alt+Shift+B** opens and closes it from anywhere in Odoo.
+- The dock button in the chat header docks it as a column beside Odoo's content; drag its edge (or use the arrow
+  keys on it) to change its width. Odoo remembers the choice in this browser.
+- The chat shows which record or screen it sees, names the open record, and suggests questions that fit the page,
+  including questions about the records ticked in a list. The conversation stays the same across Odoo pages.
 
 ## Upgrade
 
@@ -57,7 +69,7 @@ assistant reads and the capabilities summary are sent only when they use the ass
 | What | Details |
 |---|---|
 | Who the employee is | Odoo database name, user ID, partner ID, name, language, time zone, current and allowed company IDs, current company name; signed and valid for 60 seconds |
-| Where the employee is | Model, record ID, record name, menu action and view type of the open Odoo page; the companies selected in Odoo |
+| Where the employee is | Model, record ID, record name, menu action and view type of the open Odoo page; the IDs of the records ticked in a list (at most 200); the companies selected in Odoo |
 | What the employee can use | The Odoo apps and menus they can open, the models and fields they can read, and their own employee name, manager and department |
 | Chat messages | What the employee writes to the assistant |
 | Records the assistant reads | Read with that employee's own access only, plus the result of each change the employee approves |

@@ -1,7 +1,8 @@
 /*
  * The website widget's launcher and panel (packages/widget/src/client/loader.ts),
  * sized and coloured from the `--bw-*` variables the bridge sets from the validated look.
- * Left/right are physical on purpose: the studio's position is a screen side, as on websites.
+ * Left/right are physical on purpose for the floating launcher, teaser and panel: the studio's
+ * position is a screen side, as on websites. The docked panel is logical (Odoo's inline end).
  */
 .o_botify_widget {
   --bw-primary: #4f46e5;
@@ -206,6 +207,161 @@
   }
 }
 
+/* The online dot, a picture launcher, and a launcher the employee may drag (as on websites). */
+.o_botify_widget .launcher .dot {
+  position: absolute;
+  bottom: 2px;
+  inset-inline-end: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 2px #fff;
+}
+.o_botify_widget .launcher.picture {
+  background: transparent;
+  overflow: visible;
+}
+.o_botify_widget .launcher .face {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.o_botify_widget .launcher.movable {
+  touch-action: none;
+}
+.o_botify_widget .launcher.dragging {
+  cursor: grabbing;
+  transition: none;
+  animation: none;
+}
+
+/* The teaser bubble beside the closed launcher (plain text only). */
+.o_botify_widget .teaser {
+  position: fixed;
+  z-index: 2147483000;
+  bottom: calc(var(--bw-oy) + var(--bw-size) + 14px);
+  max-width: min(300px, calc(100vw - var(--bw-ox) * 2));
+  animation: o_botify_pop 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.o_botify_right .teaser {
+  right: var(--bw-ox);
+}
+.o_botify_left .teaser {
+  left: var(--bw-ox);
+}
+.o_botify_widget .teaser-open {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 12px;
+  padding-inline: 14px 18px;
+  border-radius: 18px;
+  cursor: pointer;
+  background: #fff;
+  color: #15161c;
+  font: 400 14px/1.45 system-ui, -apple-system, "Segoe UI", "IBM Plex Sans Arabic", Tahoma, sans-serif;
+  box-shadow:
+    0 0 0 1px rgba(15, 17, 26, 0.06),
+    0 12px 28px -8px rgba(15, 17, 26, 0.22);
+}
+.o_botify_widget .teaser-open:focus-visible,
+.o_botify_widget .teaser-close:focus-visible {
+  outline: 3px solid var(--bw-primary);
+  outline-offset: 2px;
+}
+.o_botify_widget .teaser-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #676b79;
+}
+.o_botify_widget .teaser-close {
+  position: absolute;
+  top: -10px;
+  inset-inline-start: -10px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: #fff;
+  color: #555a66;
+  box-shadow: 0 2px 8px rgba(15, 17, 26, 0.18);
+}
+.o_botify_widget .teaser-close svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.o_botify_dark .teaser-open,
+.o_botify_dark .teaser-close {
+  background: #1e2029;
+  color: #eef0f5;
+}
+.o_botify_dark .teaser-name {
+  color: #9ea2b0;
+}
+.o_botify_dark .o_botify_panel {
+  background: #111217;
+}
+
+/* A launcher moved into the upper half opens the panel below it. */
+.o_botify_widget .o_botify_panel.drop {
+  bottom: auto;
+  top: calc(100vh - var(--bw-oy) + 14px);
+  height: min(680px, calc(var(--bw-oy) - 38px));
+}
+
+/* Docked: the chat is a full-height column at the inline end, and Odoo's content makes room. */
+.o_botify_widget .grip {
+  display: none;
+}
+@media (min-width: 641px) {
+  body.o_botify_docked_body {
+    padding-inline-end: var(--o-botify-dock, 420px);
+  }
+  .o_botify_docked .o_botify_panel,
+  .o_botify_docked .o_botify_panel.open {
+    inset-block: 0;
+    inset-inline: auto 0;
+    width: var(--bw-dock);
+    max-width: 70vw;
+    height: 100vh;
+    border-radius: 0;
+    border-inline-start: 1px solid rgba(15, 17, 26, 0.12);
+    box-shadow: none;
+    transform: none;
+  }
+  .o_botify_docked.o_botify_open .launcher {
+    display: none;
+  }
+  .o_botify_docked.o_botify_open .grip {
+    display: block;
+    position: fixed;
+    z-index: 2147483001;
+    inset-block: 0;
+    inset-inline-end: calc(var(--bw-dock) - 4px);
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .o_botify_docked .grip:hover,
+  .o_botify_docked .grip:focus-visible {
+    background: var(--bw-ring);
+    outline: none;
+  }
+  /* The frame would swallow the pointer while the width follows it. */
+  .o_botify_resizing .o_botify_panel {
+    pointer-events: none;
+  }
+}
+
 /* Phones: the chat takes the whole screen (its own header closes it), as on websites. */
 @media (max-width: 640px) {
   .o_botify_widget .o_botify_panel {
@@ -221,7 +377,8 @@
     transform: none;
   }
   .o_botify_widget .launcher.open,
-  .o_botify_widget .launcher.no-mobile {
+  .o_botify_widget .launcher.no-mobile,
+  .o_botify_widget .teaser.no-mobile {
     display: none;
   }
 }
@@ -235,7 +392,8 @@
     transform: none;
   }
   .o_botify_widget .launcher,
-  .o_botify_widget .launcher::before {
+  .o_botify_widget .launcher::before,
+  .o_botify_widget .teaser {
     animation: none !important;
   }
 }
