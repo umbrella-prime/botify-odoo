@@ -16,8 +16,10 @@ const invoke = (name, args) => envelope('action.invoke', { callId: 'call_1', nam
 const event = (name, data) => envelope('event', { name, data });
 const execute = invoke('botify.odoo.execute', { grant: 'g1.payload.signature', refreshCsrf: true });
 
-async function start(frameUrl = identity.frameUrl, { cookie = '' } = {}) {
+async function start(frameUrl = identity.frameUrl, { cookie = '', reduce = false } = {}) {
   const requests = [];
+  /** Animation frames the bridge asked for, run by the test. */
+  const frames = [];
   const replies = [];
   const actions = [];
   const children = [];
@@ -65,6 +67,7 @@ async function start(frameUrl = identity.frameUrl, { cookie = '' } = {}) {
         children.push(node);
       },
       focus() {},
+      getBoundingClientRect: () => ({ left: 1204, top: 724, width: 56, height: 56 }),
     };
   }
   const fetch = async (route, init) => {
@@ -99,6 +102,9 @@ async function start(frameUrl = identity.frameUrl, { cookie = '' } = {}) {
   };
   const window = {
     location: new URL(odooOrigin),
+    innerWidth: 1280,
+    innerHeight: 800,
+    matchMedia: (query) => ({ matches: reduce && query.includes('reduce') }),
     addEventListener: (type, handler) => listeners.set(type, handler),
   };
   const document = {
@@ -123,7 +129,9 @@ async function start(frameUrl = identity.frameUrl, { cookie = '' } = {}) {
   const hotkey = { add: (key, callback, options) => hotkeys.push({ key, callback, options }) };
   const action = { doAction: (value) => actions.push(value) };
   const imports = {
-    '@web/core/browser/browser': { browser: { fetch, setInterval() {} } },
+    '@web/core/browser/browser': {
+      browser: { fetch, setInterval() {}, requestAnimationFrame: (run) => frames.push(run) },
+    },
     '@web/core/browser/router': { router: {}, routerBus: bus },
     '@web/core/registry': { registry: { category: () => ({ add() {} }) } },
     '@web/core/user': { user: { hasGroup: async () => true, activeCompanies: [{ id: 7 }] } },
@@ -166,6 +174,8 @@ async function start(frameUrl = identity.frameUrl, { cookie = '' } = {}) {
     message,
     action,
     bus,
+    frames,
+    listeners,
   };
 }
 
@@ -483,17 +493,20 @@ test('draws the agent persona the frame computed, and falls back to the icon', a
   assert.equal(face.tag, 'svg');
   assert.equal(face.attributes.class, 'agent');
   assert.equal(face.attributes.viewBox, '-170 -170 340 340');
-  const [body, ...eyes] = face.childNodes;
+  const [lean] = face.childNodes;
+  assert.equal(lean.attributes.class, 'agent-body');
+  const [body, eyeGroup] = lean.childNodes;
   assert.deepEqual(body.attributes, { d: persona.outline, fill: '#1F6F5C' });
+  assert.equal(eyeGroup.attributes.class, 'agent-eyes');
   assert.deepEqual(
-    eyes.map(({ attributes }) => [attributes.class, attributes.fill]),
+    eyeGroup.childNodes.map(({ attributes }) => [attributes.class, attributes.fill]),
     [
       ['agent-eye', '#F4F1EA'],
       ['agent-eye', '#F4F1EA'],
     ],
   );
   assert.equal(launcher.classList.contains('picture'), true);
-  // Only for avatar launchers; open, it is the close glyph.
+  // Only for avatar launchers.
   await message(envelope('look', { style: 'icon', avatar: persona }));
   assert.equal(drawn(children).glyph, CHAT);
   assert.equal(launcher.classList.contains('picture'), false);
@@ -522,6 +535,68 @@ test('draws the agent persona the frame computed, and falls back to the icon', a
   );
 });
 
+test('the drawn face follows the pointer, hides while open and comes back happy', async () => {
+  const persona = { kind: 'agent', color: '#1F6F5C', eye: '#F4F1EA', outline: 'M1 0Q0 1 1 0Z' };
+  const { children, message, service, frames, listeners } = await start();
+  await message(envelope('ready', null));
+  await message(envelope('look', { style: 'avatar', avatar: persona }));
+  const host = children.find(({ attributes }) => 'data-botify-widget' in attributes);
+  const launcher = children.find(({ className }) => className.split(' ').includes('launcher'));
+  const parts = () => {
+    const [lean] = launcher.childNodes[0].childNodes;
+    return { lean, eyes: lean.childNodes[1] };
+  };
+  assert.equal(launcher.className, 'launcher movable enter picture live');
+  assert.equal(host.classList.contains('o_botify_face'), true);
+
+  // The pointer far up and to the left of the face (bottom-right): it looks and leans there.
+  const pointer = listeners.get('pointermove');
+  pointer({ clientX: 0, clientY: 0 });
+  pointer({ clientX: 10, clientY: 10 });
+  assert.equal(frames.length, 1, 'one frame per animation frame, however many moves');
+  frames.shift()();
+  assert.equal(parts().eyes.style.transform, 'translate(-22px, -15px)');
+  assert.equal(parts().lean.style.transform, 'translate(-9px, -4px) rotate(-6deg)');
+
+  // Open: the face stays (hidden by CSS, out of the tab order); the panel grows from it.
+  service.toggle();
+  assert.equal(launcher.childNodes[0].attributes.class, 'agent');
+  assert.equal(launcher.classList.contains('open'), true);
+  assert.equal(launcher.classList.contains('live'), true);
+  assert.equal(launcher.inert, true);
+  // Closed: it springs back.
+  service.toggle();
+  assert.equal(launcher.classList.contains('back'), true);
+  assert.equal(launcher.inert, false);
+
+  // `motion: none` and pictures stay still.
+  await message(envelope('look', { style: 'avatar', avatar: persona, motion: 'none' }));
+  assert.equal(launcher.classList.contains('live'), false);
+  pointer({ clientX: 0, clientY: 0 });
+  assert.equal(frames.length, 0);
+  await message(
+    envelope('look', { style: 'avatar', avatarUrl: `${frameOrigin}/widget/v1/sites/x/avatar` }),
+  );
+  assert.equal(launcher.className, 'launcher movable enter picture back');
+  // An icon launcher keeps the round button and its close glyph.
+  await message(envelope('look', { style: 'icon' }));
+  assert.equal(host.classList.contains('o_botify_face'), false);
+  service.toggle();
+  assert.equal(launcher.classList.contains('back'), false);
+  assert.equal(launcher.inert, false);
+});
+
+test('a face stays still when the employee asks for reduced motion', async () => {
+  const persona = { kind: 'agent', color: '#1F6F5C', eye: '#F4F1EA', outline: 'M1 0Q0 1 1 0Z' };
+  const { children, message, frames, listeners } = await start(identity.frameUrl, { reduce: true });
+  await message(envelope('ready', null));
+  await message(envelope('look', { style: 'avatar', avatar: persona }));
+  const launcher = children.find(({ className }) => className.split(' ').includes('launcher'));
+  assert.equal(launcher.classList.contains('live'), false);
+  listeners.get('pointermove')({ clientX: 0, clientY: 0 });
+  assert.equal(frames.length, 0);
+});
+
 test('reads every launcher and behaviour setting, and clamps them', async () => {
   const { readLook } = await start();
   const look = readLook({
@@ -541,6 +616,9 @@ test('reads every launcher and behaviour setting, and clamps them', async () => 
   assert.equal(look.title, 'Sara');
   assert.equal(look.avatarUrl, null);
   assert.equal(readLook({ mode: 'neon' }).mode, 'auto');
+  assert.equal(readLook({}).motion, 'full');
+  assert.equal(readLook({ motion: 'calm' }).motion, 'calm');
+  assert.equal(readLook({ motion: 'wild' }).motion, 'full');
 });
 
 test("an auto look follows Odoo's dark mode", async () => {
