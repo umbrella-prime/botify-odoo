@@ -28,6 +28,10 @@
                                 <div><field name="botify_allow_financial"/><label for="botify_allow_financial" class="o_light_label"/></div>
                                 <div><field name="botify_allow_destructive"/><label for="botify_allow_destructive" class="o_light_label"/></div>
                                 <div><field name="botify_allow_external_communication"/><label for="botify_allow_external_communication" class="o_light_label"/></div>
+                                <div class="alert alert-warning mt8 mb0" role="alert"
+                                     invisible="botify_allow_low_write or not (botify_allow_high_write or botify_allow_financial)">
+                                    Low-risk changes are off: plain field edits (a note, a quantity, a date) stay blocked.
+                                </div>
                             </div>
                         </setting>
                         <setting id="botify_allow_simple_changes_without_confirmation_setting">

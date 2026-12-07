@@ -1,5 +1,6 @@
 """A compact planning index built from this employee's Odoo permissions."""
 
+import copy
 import hashlib
 import json
 import re
@@ -62,7 +63,30 @@ def manifest_hash(env):
         "denied_models": sorted(denied_models),
         "denied_fields": sorted(denied_fields),
         "write_denied": sorted(config.get_refused_write_models(env)),
+        "methods": _method_fingerprint(env),
     })).hexdigest()
+
+
+def _method_fingerprint(env):
+    """Business-action registry rows: a row added, changed or archived changes the hash."""
+    methods = env["botify.agent.method"].with_context(active_test=False)
+    if not methods.has_access("read"):
+        return None
+    return [[active, count, str(changed or "")] for active, count, changed in
+            methods._read_group([], ["active"], ["__count", "write_date:max"])]
+
+
+def cached(env, part, *args):
+    """A memoised manifest part, rebuilt when Odoo clears its caches (access
+    rights, rules, menus, groups) or anything in ``manifest_hash`` changes."""
+    key = (manifest_hash(env), env.su, tuple(env.companies.ids), env.lang or "", part, *args)
+    return copy.deepcopy(env["botify.agent.operation"]._botify_capability_part(key))
+
+
+def build_part(env, policy, part, *args):
+    if part == "menus":
+        return _menu_catalog(env, policy)
+    return _model_index(env[args[0]], policy)
 
 
 def _short(value, maximum=80):
@@ -217,12 +241,20 @@ def _buttons(model, view_id):
         arch = etree.fromstring(view["arch"].encode(), parser=etree.XMLParser(no_network=True, resolve_entities=False))
     except (AccessError, MissingError, UserError, etree.XMLSyntaxError):
         return []
+    # Only a registered, active business action can run; every other button is inventory.
+    risk = {
+        row.method: classify.method_contract(model.env, model._name, row.method)[0]
+        for row in model.env["botify.agent.method"].search([("model", "=", model._name), ("active", "=", True)])
+    }
     buttons = {}
     for button in arch.xpath(".//button[@type='object'][not(ancestor::field)]"):
         name = button.get("name", "")
         invisible = button.get("invisible")
         if BUTTON_NAME.fullmatch(name) and invisible not in ("1", "True"):
-            buttons.setdefault(name, {"name": name, "label": _short(button.get("string") or name)})
+            entry = {"name": name, "label": _short(button.get("string") or name), "callable": name in risk}
+            if name in risk:
+                entry["riskClass"] = risk[name]
+            buttons.setdefault(name, entry)
     return [buttons[name] for name in sorted(buttons)[:24]]
 
 
@@ -260,7 +292,7 @@ def _fits(result, key, value):
 
 
 def manifest(env, policy, options):
-    apps, by_app, forms = _menu_catalog(env, policy)
+    apps, by_app, forms = cached(env, "menus")
     result = {
         "protocol": PROTOCOL,
         "addonVersion": _addon_version(),
@@ -303,7 +335,7 @@ def manifest(env, policy, options):
         if query and not requested and query not in f"{name} {model._description}".casefold():
             continue
         if not details:
-            if not _fits(result, "models", _model_index(model, policy)):
+            if not _fits(result, "models", cached(env, "model", name)):
                 break
         else:
             if len(result["details"]) == 5:

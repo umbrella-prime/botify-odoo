@@ -82,9 +82,15 @@ def _require_writable_model(env, model):
 
 def writable_problem(model, name):
     """Why ``name`` can never be written through the agent, or None."""
+    field = model._fields.get(name)
+    if field is not None and field.type == "selection" and name.startswith(tuple(BASELINE["stateLikeFieldPrefixes"])):
+        actions = model.env["botify.agent.method"].search([("model", "=", model._name), ("active", "=", True)])
+        if actions:
+            # A status moves through the model's own business logic, never a plain write.
+            return "field_not_writable:%s: the status changes only through a business action; use " \
+                "odoo.run_business_action with %s" % (name, ", ".join(actions.mapped("method")))
     if name in BASELINE["refusedFields"]:
         return "field_not_writable:%s" % name
-    field = model._fields.get(name)
     if field is None:
         return "unknown_field:%s" % name
     # A stored compute with readonly=False (crm.lead.stage_id) keeps what is written;

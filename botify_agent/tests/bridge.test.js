@@ -456,8 +456,70 @@ test('draws the avatar only from the Botify frame origin, and the online dot', a
     launcher.childNodes.some(({ className }) => className === 'dot'),
     true,
   );
+  await message(
+    envelope('look', {
+      style: 'avatar',
+      avatarUrl: `${frameOrigin}/widget/v1/sites/x/avatar`,
+      avatar: { kind: 'image', frame: 'rounded' },
+    }),
+  );
+  assert.equal(launcher.childNodes[0].className, 'face rounded');
   await message(envelope('look', { style: 'avatar', avatarUrl: 'https://evil.test/a.png' }));
   assert.equal(launcher.childNodes[0].tag, 'svg');
+});
+
+test('draws the agent persona the frame computed, and falls back to the icon', async () => {
+  const { children, message, readLook } = await start();
+  await message(envelope('ready', null));
+  const persona = {
+    kind: 'agent',
+    color: '#1F6F5C',
+    eye: '#F4F1EA',
+    outline: 'M150 0Q150 9 149 18.5Q-3 1.2 150 0Z',
+  };
+  await message(envelope('look', { style: 'avatar', avatar: persona }));
+  const launcher = children.find(({ className }) => className.split(' ').includes('launcher'));
+  const [face] = launcher.childNodes;
+  assert.equal(face.tag, 'svg');
+  assert.equal(face.attributes.class, 'agent');
+  assert.equal(face.attributes.viewBox, '-170 -170 340 340');
+  const [body, ...eyes] = face.childNodes;
+  assert.deepEqual(body.attributes, { d: persona.outline, fill: '#1F6F5C' });
+  assert.deepEqual(
+    eyes.map(({ attributes }) => [attributes.class, attributes.fill]),
+    [
+      ['agent-eye', '#F4F1EA'],
+      ['agent-eye', '#F4F1EA'],
+    ],
+  );
+  assert.equal(launcher.classList.contains('picture'), true);
+  // Only for avatar launchers; open, it is the close glyph.
+  await message(envelope('look', { style: 'icon', avatar: persona }));
+  assert.equal(drawn(children).glyph, CHAT);
+  assert.equal(launcher.classList.contains('picture'), false);
+  // No persona and no picture: the icon.
+  await message(envelope('look', { style: 'avatar' }));
+  assert.equal(drawn(children).glyph, CHAT);
+
+  // Anything that is not a plain outline and two colours is dropped.
+  for (const avatar of [
+    { ...persona, outline: 'M0 0Q1 1 2 2Z" onload="alert(1)' },
+    { ...persona, outline: `M0 0${'Q1 1 2 2'.repeat(3000)}Z` },
+    { ...persona, color: 'red' },
+    { ...persona, eye: 'url(#x)' },
+    { kind: 'image', frame: 'star' },
+    { kind: 'svg', outline: persona.outline },
+    'agent',
+  ]) {
+    assert.equal(readLook({ style: 'avatar', avatar }).avatar, null);
+  }
+  assert.deepEqual(
+    { ...readLook({ avatar: { kind: 'image', frame: 'rounded', extra: 1 } }).avatar },
+    {
+      kind: 'image',
+      frame: 'rounded',
+    },
+  );
 });
 
 test('reads every launcher and behaviour setting, and clamps them', async () => {

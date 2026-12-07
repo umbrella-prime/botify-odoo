@@ -154,7 +154,8 @@ class BotifyAgentController(http.Controller):
                     model = scoped[operation["model"]]
                     policy = executor.ReadPolicy(scoped)
                     if policy.model_hidden(model._name) or policy.privacy.protected(model) or not policy.privacy.scope(model).is_true():
-                        answer = {"ok": True, "result": {"completed": True}}
+                        # Keep "not finished" (a wizard question): a replay never reports success it did not have.
+                        answer = {"ok": True, "result": {"completed": answer["result"].get("completed") is not False}}
                 return dict(answer, replayed=True)
         except OperationError as refusal:
             # Before a verified grant there is no trustworthy callId to audit under.

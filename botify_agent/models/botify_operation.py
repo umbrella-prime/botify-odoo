@@ -7,6 +7,11 @@ from odoo import SUPERUSER_ID, api, fields, models
 from odoo.exceptions import AccessError
 from odoo.tools import convert_file
 
+try:
+    from odoo.api import ormcache
+except ImportError:  # Odoo 19 has it in tools only.
+    from odoo.tools import ormcache
+
 _logger = logging.getLogger(__name__)
 # Module of the external keys batch rows carry (ADR 0037): a re-run never creates a record twice.
 KEY_MODULE = "__botify__"
@@ -59,6 +64,15 @@ class BotifyAgentOperation(models.Model):
             raise AccessError(self.env._("Only the module loader can install Botify access rules."))
         model = "ir.access" if "ir.access" in self.env else "ir.model.access"
         convert_file(self.env, "botify_agent", f"security/{model}.csv", {}, mode="update")
+
+    @api.model
+    @ormcache("key")
+    def _botify_capability_part(self, key):
+        """Cached part of the capability manifest; ``key`` carries the caller's identity
+        (services/capabilities.py ``cached``). Runs as the caller, never sudo."""
+        from ..services import capabilities, executor
+
+        return capabilities.build_part(self.env, executor.ReadPolicy(self.env), *key[4:])
 
     @api.model
     def claimed(self, call_id):
