@@ -1,24 +1,25 @@
-<section style="max-width:960px;margin:0 auto;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;color:#0f172a;line-height:1.6;">
+<section style="max-width:960px;margin:0 auto;padding:32px 16px;font-family:Inter,'IBM Plex Sans Arabic',Arial,Helvetica,sans-serif;color:#24221e;line-height:1.6;background:#faf9f5;border-radius:20px;">
 
   <div style="text-align:center;">
-    <h1 style="font-size:34px;margin:0 0 8px;color:#0f172a;">Botify AI Assistant</h1>
-    <p style="font-size:18px;color:#475569;margin:0 0 24px;">
+    <p style="font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#a64929;margin:0 0 8px;">For Odoo 19 and 20</p>
+    <h1 style="font-size:40px;line-height:1.1;letter-spacing:-.02em;margin:0 0 12px;color:#24221e;">Botify AI Assistant<span style="color:#d97757;">.</span></h1>
+    <p style="font-size:18px;color:#524e47;margin:0 0 24px;">
       An AI assistant inside Odoo that answers questions and does the work for each employee,
       with that employee's own Odoo permissions.
     </p>
-    <img src="banner.png" alt="Botify AI Assistant for Odoo 19 and 20" style="max-width:100%;border-radius:12px;"/>
+    <img src="banner.png" alt="Botify AI Assistant for Odoo 19 and 20" style="max-width:100%;border-radius:20px;border:1px solid #e3ddd2;"/>
   </div>
 
-  <h2 style="font-size:24px;margin:40px 0 12px;">What it does</h2>
+  <h2 style="font-size:26px;letter-spacing:-.01em;margin:44px 0 12px;color:#24221e;">What it does<span style="color:#d97757;">.</span></h2>
   <ul style="padding-left:20px;">
     <li>Answers questions about your Odoo data in plain language: sales, CRM, invoices, purchases, inventory, projects, timesheets, time off and more.</li>
     <li>Finds records, counts and sums them, and opens the record you are looking for.</li>
     <li>Creates and updates records, confirms quotations and runs approved business actions when your administrator allows it.</li>
     <li>Tells employees when their time off is approved or refused (when the Time Off app is installed and the administrator turns it on).</li>
-    <li>Works in Arabic and English, from a floating chat button in the Odoo backend. The button follows the look you set in Botify's widget studio: colour, side, size, icon or label.</li>
+    <li>Works in Arabic and English, from the assistant's own face floating in the Odoo backend. The face watches the pointer, and the chat grows out of it when it is clicked. It follows the look you set in Botify's widget studio: shape, colour, side and picture, or a label.</li>
   </ul>
 
-  <h2 style="font-size:24px;margin:40px 0 12px;">Safe by design</h2>
+  <h2 style="font-size:26px;letter-spacing:-.01em;margin:44px 0 12px;color:#24221e;">Safe by design<span style="color:#d97757;">.</span></h2>
   <ul style="padding-left:20px;">
     <li><b>Each employee's own permissions.</b> Every read and change runs as the signed-in employee, under their Odoo access rights and record rules. The assistant never sees more than the employee can.</li>
     <li><b>Changes wait for the employee's approval.</b> The assistant shows each change and runs it only after the employee confirms, unless the administrator turns on <i>Allow simple changes without confirmation</i> for low-risk changes (off by default). High-impact changes, deletions, financial operations and messages to external people always need confirmation.</li>
@@ -28,10 +29,10 @@
     <li><b>Full log in Odoo.</b> Every operation is recorded in Odoo under Settings, Administration, Botify Agent, Operations.</li>
   </ul>
 
-  <h2 style="font-size:24px;margin:40px 0 12px;">Data sent to Botify</h2>
+  <h2 style="font-size:26px;letter-spacing:-.01em;margin:44px 0 12px;color:#24221e;">Data sent to Botify<span style="color:#d97757;">.</span></h2>
   <p>
     This module connects your Odoo to <b>Botify</b>, an external AI service run by Umbrella Prime
-    (<a href="https://botifyarabia.ai">botifyarabia.ai</a>). <b>Nothing is sent to Botify until an administrator
+    (<a style="color:#a64929;font-weight:600;" href="https://botifyarabia.ai">botifyarabia.ai</a>). <b>Nothing is sent to Botify until an administrator
     enters the Botify connection</b> (Botify API URL, installation key and installation secret) in
     Settings, Botify Agent, and ticks <i>Botify agent</i>. Until then the module refuses every request and
     no chat is loaded. After that, only employees in the group <i>Botify Agent user</i> send data. When Odoo loads for
@@ -54,15 +55,15 @@
     No Odoo password or API key is sent. Botify processes the messages and records with an AI model to answer the employee.
   </p>
 
-  <h2 style="font-size:24px;margin:40px 0 12px;">Requirements</h2>
+  <h2 style="font-size:26px;letter-spacing:-.01em;margin:44px 0 12px;color:#24221e;">Requirements<span style="color:#d97757;">.</span></h2>
   <ul style="padding-left:20px;">
     <li>Odoo <b>19</b> or <b>20</b>, <b>Community</b> or <b>Enterprise</b>.</li>
     <li><b>Odoo.sh or on-premise.</b> Odoo Online does not allow custom Python modules, so this module cannot be installed there.</li>
-    <li>A Botify workspace with an Odoo connection. Get one at <a href="https://botifyarabia.ai">botifyarabia.ai</a>.</li>
+    <li>A Botify workspace with an Odoo connection. Get one at <a style="color:#a64929;font-weight:600;" href="https://botifyarabia.ai">botifyarabia.ai</a>.</li>
     <li>Depends only on the standard <i>base</i>, <i>web</i>, <i>mail</i> and <i>bus</i> modules.</li>
   </ul>
 
-  <h2 style="font-size:24px;margin:40px 0 12px;">Setup</h2>
+  <h2 style="font-size:26px;letter-spacing:-.01em;margin:44px 0 12px;color:#24221e;">Setup<span style="color:#d97757;">.</span></h2>
   <ol style="padding-left:20px;">
     <li>In Botify, open your assistant, then <b>Odoo</b>, <b>Connect an Odoo</b>. Enter your Odoo address and database name, then create the secret and copy the Botify API URL, installation key and installation secret.</li>
     <li>Install <b>Botify AI Assistant</b> from Apps.</li>
@@ -70,9 +71,9 @@
     <li>Add employees to the group <i>Botify Agent user</i>. They see the Botify chat button after reloading Odoo.</li>
   </ol>
 
-  <h2 style="font-size:24px;margin:40px 0 12px;">Support</h2>
+  <h2 style="font-size:26px;letter-spacing:-.01em;margin:44px 0 12px;color:#24221e;">Support<span style="color:#d97757;">.</span></h2>
   <p>
-    Email <a href="mailto:hello@umbrellaprime.sa">hello@umbrellaprime.sa</a> or visit
-    <a href="https://botifyarabia.ai">botifyarabia.ai</a>. This module is free and licensed under LGPL-3.
+    Email <a style="color:#a64929;font-weight:600;" href="mailto:hello@umbrellaprime.sa">hello@umbrellaprime.sa</a> or visit
+    <a style="color:#a64929;font-weight:600;" href="https://botifyarabia.ai">botifyarabia.ai</a>. This module is free and licensed under LGPL-3.
   </p>
 </section>

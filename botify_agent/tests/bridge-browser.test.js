@@ -42,22 +42,19 @@ const config = { siteKey, title: 'Botify', locale: 'en' };
  * Opens the fixture Odoo page with the real addon and widget. `server.events` is what Odoo has
  * pending; `server.expired` lists assertions Botify refuses as expired (`true`: every one).
  */
-async function openOdoo(browser, { events = [], expired = [], look = null } = {}) {
+async function openOdoo(
+  browser,
+  { events = [], expired = [], look = null, reducedMotion = 'no-preference' } = {},
+) {
   // The session's config carries the same look the frame page embeds (one source).
   const siteConfig = look
     ? {
         ...config,
-        theme: {
-          primary: look.primary,
-          radius: look.radius,
-          position: look.position,
-          width: look.width,
-        },
+        // Widget v2 settings (#589): the frame derives the host launcher look from them.
+        theme: { primary: look.primary, position: look.position, preset: 'calm' },
         launcher: {
-          style: look.style,
-          icon: look.icon,
+          mode: look.style === 'label' ? 'pill' : 'bubble',
           label: look.label,
-          size: look.size,
           offsetX: look.offsetX,
           offsetY: look.offsetY,
         },
@@ -65,7 +62,7 @@ async function openOdoo(browser, { events = [], expired = [], look = null } = {}
     : config;
   const server = { events, unread: events.length, expired, assertions: 0, botifyGets: [] };
   const refused = (assertion) => server.expired === true || server.expired.includes(assertion);
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const context = await browser.newContext({ serviceWorkers: 'block', reducedMotion });
   await context.addCookies([
     {
       name: 'session_id',
@@ -497,7 +494,7 @@ test('the launcher follows the widget studio look the frame embeds', async () =>
         style: 'label',
         icon: 'chat',
         label: 'اسألني',
-        size: 'lg',
+        size: 'md',
         offsetX: 24,
         offsetY: 24,
         hideOnMobile: false,
@@ -519,10 +516,112 @@ test('the launcher follows the widget studio look the frame embeds', async () =>
     const look = await launcherBox(studio.page);
     assert.equal(look.left, 24);
     assert.equal(look.bottom, 24);
-    assert.equal(look.height, 64);
+    assert.equal(look.height, 56);
     assert.equal(look.background, 'rgb(15, 118, 110)');
     assert.equal(look.panelLeft, 24);
     assert.equal(look.panelVisible, true);
+  } finally {
+    await browser.close();
+  }
+});
+
+/** The v2 default look as the frame hands it to Odoo: the drawn agent, bottom-right. */
+const faceLook = {
+  primary: '#D97757',
+  radius: 24,
+  position: 'right',
+  width: 'regular',
+  style: 'avatar',
+  icon: 'chat',
+  size: 'md',
+  offsetX: 20,
+  offsetY: 20,
+  hideOnMobile: false,
+  animation: 'none',
+  draggable: true,
+  autoOpenSeconds: 0,
+  online: false,
+  mode: 'auto',
+  title: 'Botify',
+  avatarUrl: null,
+  avatar: {
+    kind: 'agent',
+    color: '#D97757',
+    eye: '#FFFFFF',
+    outline: 'M150 0Q150 150 0 150Q-150 150 -150 0Q-150 -150 0 -150Q150 -150 150 0Z',
+  },
+  motion: 'full',
+};
+
+/** The face's state as drawn: its box, its look, and where its eyes and body turned. */
+function faceState(page) {
+  return page.evaluate(() => {
+    const launcher = document.querySelector('[data-botify-widget] button.launcher');
+    const panel = document.querySelector('[data-botify-widget] iframe');
+    const style = getComputedStyle(launcher);
+    return {
+      classes: launcher.className,
+      background: style.backgroundColor,
+      boxShadow: style.boxShadow,
+      opacity: style.opacity,
+      eyes: launcher.querySelector('.agent-eyes')?.style.transform ?? null,
+      lean: launcher.querySelector('.agent-body')?.style.transform ?? null,
+      panelBottom: Math.round(window.innerHeight - panel.getBoundingClientRect().bottom),
+      panelVisible: getComputedStyle(panel).visibility === 'visible',
+    };
+  });
+}
+
+test('the agent launcher is the bare face: it watches the pointer, grows into the panel, and comes back', async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page } = await openOdoo(browser, { look: faceLook });
+    const launcher = page.locator('[data-botify-widget] button.launcher');
+    await launcher.locator('svg.agent').waitFor({ timeout: 2500 });
+    await page.waitForTimeout(600); // the arrival pop
+
+    // Across the page, up and to the left of the face: the eyes and body turn there.
+    await page.mouse.move(20, 20);
+    await page.waitForTimeout(100);
+    let face = await faceState(page);
+    assert.match(face.classes, /\bpicture\b.*\blive\b/);
+    assert.equal(face.background, 'rgba(0, 0, 0, 0)', 'no disc behind the face');
+    assert.equal(face.boxShadow, 'none');
+    assert.equal(face.eyes, 'translate(-22px, -15px)');
+    assert.equal(face.lean, 'translate(-9px, -4px) rotate(-6deg)');
+
+    // Open: the face hides and the panel covers its spot, grown out of it.
+    await launcher.click();
+    await page.waitForTimeout(600);
+    face = await faceState(page);
+    assert.equal(face.opacity, '0');
+    assert.equal(face.panelVisible, true);
+    assert.equal(face.panelBottom, faceLook.offsetY, 'the panel sits where the face was');
+    // The face is out of reach while open: the chat's own close button closes it.
+    await page.frameLocator('[data-botify-widget] iframe').locator('.bw-close').click();
+    await page.waitForTimeout(100);
+    // Closed: the face springs back, happy, then settles.
+    assert.match((await faceState(page)).classes, /\bback\b/);
+    await page.waitForTimeout(800);
+    face = await faceState(page);
+    assert.doesNotMatch(face.classes, /\bback\b/);
+    assert.equal(face.opacity, '1');
+    assert.equal(face.panelVisible, false);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('with reduced motion the face stays still', async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page } = await openOdoo(browser, { look: faceLook, reducedMotion: 'reduce' });
+    await page.locator('[data-botify-widget] button.launcher svg.agent').waitFor({ timeout: 2500 });
+    await page.mouse.move(20, 20);
+    await page.waitForTimeout(100);
+    const face = await faceState(page);
+    assert.doesNotMatch(face.classes, /\blive\b/);
+    assert.equal(face.eyes, '');
   } finally {
     await browser.close();
   }

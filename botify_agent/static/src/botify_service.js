@@ -88,6 +88,8 @@ const DEFAULT_LOOK = Object.freeze({
   avatarUrl: null,
   /** The persona the frame computed (`HostLauncherAvatar` in the widget's `protocol.ts`), or none. */
   avatar: null,
+  /** `none` keeps the drawn face still; a frame that does not send it means full. */
+  motion: 'full',
 });
 const LOOK_ENUMS = {
   position: ['right', 'left'],
@@ -97,6 +99,7 @@ const LOOK_ENUMS = {
   size: ['sm', 'md', 'lg'],
   animation: ['none', 'pulse', 'bounce'],
   mode: ['light', 'dark', 'auto'],
+  motion: ['full', 'calm', 'none'],
 };
 /** The domain schema's ranges (`WidgetThemeSchema`, `WidgetLauncherSchema`, `WidgetBehaviorSchema`). */
 const LOOK_RANGES = {
@@ -254,23 +257,39 @@ function icon(path) {
   return svg;
 }
 
-/** The drawn agent, as the website draws it (`agent-face.ts`): its body and two blinking eyes. */
+/**
+ * The drawn agent, as the website draws it (`agent-face.ts`): its body and two blinking eyes,
+ * in groups the launcher leans (`agent-body`) and turns toward the pointer (`agent-eyes`).
+ */
 function agentFace({ color, eye, outline }) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '-170 -170 340 340');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'agent');
+  const group = (parent, name) => {
+    const g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('class', name);
+    parent.appendChild(g);
+    return g;
+  };
+  const lean = group(svg, 'agent-body');
   const body = document.createElementNS(SVG_NS, 'path');
   body.setAttribute('d', outline);
   body.setAttribute('fill', color);
-  svg.appendChild(body);
+  lean.appendChild(body);
+  const eyes = group(lean, 'agent-eyes');
   for (const x of [-53, 27]) {
     const rect = document.createElementNS(SVG_NS, 'rect');
     const attributes = { class: 'agent-eye', x, y: -49, width: 26, height: 62, rx: 13, fill: eye };
     for (const [name, value] of Object.entries(attributes)) rect.setAttribute(name, String(value));
-    svg.appendChild(rect);
+    eyes.appendChild(rect);
   }
-  return svg;
+  return { svg, lean, eyes };
+}
+
+/** The visitor asked the system for less motion. */
+function reducedMotion() {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 }
 
 function widgetFrameUrl(value) {
@@ -433,6 +452,10 @@ export const botifyAgentService = {
     let open = false;
     let ready = false;
     let entering = true;
+    /** The chat just closed: a face launcher springs back out of the panel, happy. */
+    let returning = false;
+    /** The drawn face's lean and eye groups while it follows the pointer, else null. */
+    let live = null;
     let spot = readSpot(stored(local, spotKey, null));
     const dockState = stored(local, dockKey, {});
     let docked = dockState?.docked === true;
@@ -466,11 +489,20 @@ export const botifyAgentService = {
     /** The drawn persona of an avatar launcher, if the site has one. */
     const agent = () =>
       look.style === 'avatar' && look.avatar?.kind === 'agent' ? look.avatar : null;
-    /** The closed launcher shows a face (the drawn agent or the picture) instead of an icon. */
-    const faced = () => !open && (agent() !== null || avatar() !== null);
+    /**
+     * The launcher is a face (the drawn agent or the picture) instead of an icon: the bare shape,
+     * which hides while the chat is open (the panel grows out of its spot and has its own close).
+     */
+    const faced = () => agent() !== null || avatar() !== null;
     const glyph = () => {
-      if (!open && agent()) return agentFace(agent());
-      const picture = open ? null : avatar();
+      live = null;
+      if (agent()) {
+        const face = agentFace(agent());
+        // Pictures, reduced motion and `motion: none` keep the face still.
+        if (look.motion !== 'none' && !reducedMotion()) live = face;
+        return face.svg;
+      }
+      const picture = avatar();
       if (!picture) return icon(open ? CLOSE_ICON : ICONS[look.icon]);
       const img = document.createElement('img');
       img.className =
@@ -568,6 +600,11 @@ export const botifyAgentService = {
       launcher.classList.toggle('pulse', look.animation === 'pulse' && !open);
       const face = glyph();
       launcher.classList.toggle('picture', faced());
+      launcher.classList.toggle('live', live !== null);
+      launcher.classList.toggle('back', returning && faced() && !open);
+      host.classList.toggle('o_botify_face', faced());
+      // A hidden face is out of the tab order; Alt+Shift+B and the frame's own close still work.
+      launcher.inert = faced() && open;
       const nodes = [face];
       if (text) {
         const span = document.createElement('span');
@@ -582,10 +619,39 @@ export const botifyAgentService = {
       launcher.setAttribute('aria-label', open ? _t('Close Botify chat') : _t('Open Botify chat'));
       drawTeaser(shown);
     };
-    launcher.addEventListener('animationend', () => {
+    launcher.addEventListener('animationend', (event) => {
+      if (event.target !== launcher) return;
+      if (event.animationName === 'o_botify_back') {
+        returning = false;
+        launcher.classList.remove('back');
+        return;
+      }
       entering = false;
       launcher.classList.remove('enter');
     });
+    /**
+     * The face watches the employee: its eyes follow the pointer anywhere on the page and its body
+     * leans toward it (`agent-face.ts` with `followPage`). Inline transforms, so Odoo's RTL
+     * stylesheet mirroring never flips the gaze; CSS transitions do the easing.
+     */
+    let gazeFrame = 0;
+    const follow = (event) => {
+      if (!live || open || gazeFrame) return;
+      const { clientX, clientY } = event;
+      gazeFrame = browser.requestAnimationFrame(() => {
+        gazeFrame = 0;
+        if (!live) return;
+        const box = launcher.getBoundingClientRect();
+        const reach = Math.max(320, Math.min(window.innerWidth, window.innerHeight) * 0.6);
+        const toward = (delta) => Math.max(-1, Math.min(1, (delta / reach) * 1.4));
+        const amp = look.motion === 'calm' ? 0.45 : 1;
+        const x = toward(clientX - (box.left + box.width / 2)) * amp;
+        const y = toward(clientY - (box.top + box.height / 2)) * amp;
+        live.lean.style.transform = `translate(${x * 9}px, ${y * 4}px) rotate(${x * 6}deg)`;
+        live.eyes.style.transform = `translate(${x * 22}px, ${y * 15}px)`;
+      });
+    };
+    window.addEventListener('pointermove', follow, { passive: true });
 
     const post = (type, payload) => {
       if (ready)
@@ -599,6 +665,7 @@ export const botifyAgentService = {
       open = next;
       markAutoOpen();
       if (open) teasing = false;
+      returning = !open;
       render();
       if (tell) post(open ? 'open' : 'close', null);
       if (!open) launcher.focus();
