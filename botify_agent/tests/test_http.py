@@ -476,6 +476,31 @@ class TestBotifyAgentHttp(HttpCase):
         method.active = False
         self.assertEqual(run({"body": "again"})["error"]["code"], "METHOD_NOT_ALLOWED")
 
+    def test_a_business_action_that_opens_a_dialog_is_not_finished_and_changes_nothing(self):
+        self.env["botify.agent.method"].create(
+            {"model": "res.partner", "method": "open_commercial_entity", "risk_class": "low_write"}
+        )
+
+        def asks(partners):
+            partners.write({"comment": "half done"})
+            return {"type": "ir.actions.act_window", "target": "new", "res_model": "res.partner", "name": "Are you sure?"}
+
+        payload, token = self.grant(
+            {"op": "call", "model": "res.partner", "method": "open_commercial_entity", "ids": [self.partner.id]}
+        )
+        with patch.object(type(self.env["res.partner"]), "open_commercial_entity", asks):
+            answer = self.execute(token)
+        self.assertIs(answer["result"]["completed"], False, answer)
+        self.assertEqual(answer["result"]["needsConfirmation"], {"wizard": "res.partner", "title": "Are you sure?"})
+        self.assertIn("nothing was changed", answer["result"]["message"])
+        self.assertNotIn("client", answer)
+        self.partner.invalidate_recordset()
+        self.assertFalse(self.partner.comment)
+        self.assertEqual(self.audit(payload["callId"]), [("done", False, self.employee.id)])
+        replay = self.execute(token)
+        self.assertTrue(replay["replayed"])
+        self.assertIs(replay["result"]["completed"], False)
+
     def test_orm_methods_cannot_be_registered_as_business_actions(self):
         for name in ("write", "unlink", "sudo", "with_user"):
             with self.assertRaises(Exception):
@@ -541,6 +566,24 @@ class TestBotifyAgentHttp(HttpCase):
         self.assertEqual(answer["error"]["code"], "VALIDATION_FAILED")
         self.assertIn("unknown field nmae on res.partner", answer["error"]["message"])
         self.assertIn("Did you mean: name", answer["error"]["message"])
+
+    def test_an_unknown_model_is_not_found_with_readable_close_names_only(self):
+        # A guessed model (Dukkan Media's steel.exception) is not found, never "denied".
+        answer = self.read_operation("search", "res.partnr", fields=["name"])
+        self.assertEqual(answer["error"]["code"], "RECORD_NOT_FOUND", answer)
+        self.assertIn("model res.partnr does not exist", answer["error"]["message"])
+        self.assertIn("Did you mean: res.partner", answer["error"]["message"])
+        answer = self.read_operation("describe_model", "steel.exception")
+        self.assertEqual(answer["error"]["code"], "RECORD_NOT_FOUND", answer)
+        # Close to a model hidden by this installation: never suggested.
+        config.write_parameter(self.env, "botify_agent.refused_read_models", "res.partner")
+        answer = self.read_operation("search", "res.partnr", fields=["name"])
+        self.assertEqual(answer["error"]["code"], "RECORD_NOT_FOUND", answer)
+        self.assertNotIn("res.partner?", answer["error"]["message"])
+        self.assertNotIn("res.partner,", answer["error"]["message"])
+        # A deny-listed name stays denied, installed or not: no existence probing.
+        for name in ("ir.config_parameter", "ir.config_parametr"):
+            self.assertEqual(self.read_operation("search", name)["error"]["code"], "ACCESS_DENIED")
 
     def test_describe_marks_protected_fields_readonly_and_lists_allowed_methods(self):
         self.env["botify.agent.field_rule"].create({"model": "res.partner", "field": "comment", "risk_class": "financial"})

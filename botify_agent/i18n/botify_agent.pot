@@ -86,7 +86,29 @@ msgstr ""
 #. module: botify_agent
 #. odoo-python
 #: code:addons/botify_agent/services/executor.py:0
-msgid "a requested field is hidden by this installation"
+#, python-format
+msgid "%(model)s.%(field)s cannot sort results: sort by a stored plain field (%(reason)s)"
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "%(model)s.%(field)s cannot be used in a filter: filter on its name field (%(reason)s)"
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "%(model)s.%(field)s is hidden by this installation (%(reason)s)"
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "a requested field on %(model)s is hidden by this installation (%(reason)s)"
 msgstr ""
 
 #. module: botify_agent
@@ -1218,4 +1240,56 @@ msgstr ""
 #. odoo-python
 #: code:addons/botify_agent/models/botify_event.py:0
 msgid "Time-off notification suppressed"
+msgstr ""
+
+#. module: botify_agent
+#: model:botify.agent.method,description:botify_agent.method_mrp_workorder_button_start
+msgid "Start the work order"
+msgstr ""
+
+#. module: botify_agent
+#: model:botify.agent.method,description:botify_agent.method_mrp_workorder_button_finish
+msgid "Finish the work order"
+msgstr ""
+
+#. module: botify_agent
+#: model:botify.agent.method,description:botify_agent.method_mrp_production_button_mark_done
+msgid "Produce: mark the manufacturing order as done"
+msgstr ""
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_res_config_settings__botify_allow_financial
+#: model:ir.model.fields,help:botify_agent.field_res_config_settings__botify_allow_high_write
+msgid "Each class is enabled separately. Without Low-risk changes, plain field edits stay blocked."
+msgstr ""
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.res_config_settings_view_form
+msgid "Low-risk changes are off: plain field edits (a note, a quantity, a date) stay blocked."
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/models/res_config_settings.py:0
+msgid "Low-risk changes are off"
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/models/res_config_settings.py:0
+msgid "High-impact or financial operations are on, but Low-risk changes are off: plain field edits (a note, a quantity, a date) stay blocked. Enable Low-risk changes too if the agent should record them."
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "Odoo asked a question before finishing (%s), so nothing was changed. Ask the employee to open the record in Odoo, press the same button and answer it there."
+msgstr ""
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "model %s does not exist.%s Call odoo.list_models to find models."
 msgstr ""

@@ -38,6 +38,21 @@ SENSITIVE_MODELS = {"payment.provider", "res.users.apikeys"}
 HIDDEN_MODEL_PREFIXES = (*classify.SKIPPED_MODEL_PREFIXES, "auth_")
 SCALAR_TYPES = {"boolean", "char", "date", "datetime", "float", "integer", "monetary", "selection", "text"}
 NAME_TYPES = {"char", "text"}
+AGGREGATE_TYPES = {"integer", "float", "monetary"}
+# Numbers that are positions or codes, never quantities.
+TOTAL_EXCLUDED = {"id", "sequence", "color", "priority"}
+# Stored copies of one source field, read as the column on the row the employee may
+# already read. Keyed by model and field, never a whole mixin: hr.employee also
+# inherits resource.mixin, and its resource rows stay scoped.
+STORED_COPIES = {
+    ("mrp.workcenter", "name"): "resource_id.name",
+    ("mrp.workcenter", "active"): "resource_id.active",
+    ("mrp.workcenter", "time_efficiency"): "resource_id.time_efficiency",
+    ("mrp.workcenter", "company_id"): "resource_id.company_id",
+    ("mrp.workcenter", "resource_calendar_id"): "resource_id.calendar_id",
+    # The document's model name, as text. The ir.model link itself stays hidden.
+    ("mail.activity", "res_model"): "res_model_id.model",
+}
 LIMITED_ACCESS = {
     "access": "limited",
     "note": "Rows outside the employee's Odoo access are not shown; an empty result does not mean none exist.",
@@ -71,16 +86,19 @@ class ReadPolicy:
     def require_fields(self, model, paths, use="project"):
         # Check all denials before suggesting a correction for any unknown field.
         for path in paths:
-            self._check_path(model, path.split("."), use)
+            try:
+                self._check_path(model, path.split("."), use)
+            except FieldDenied as denied:
+                # Name what the caller asked for, never an intermediate hop.
+                raise FieldDenied(model, denied.reason, path) from None
         return [model._fields[path] if path in model._fields else None for path in paths]
 
     def _check_path(self, model, names, use, *, source=False, stored_employee_identity=False, seen=frozenset()):
         name, *tail = names
         key = model._name, name
-        if (
-            key in seen or len(seen) >= 12
-            or self.model_hidden(model._name) or self.field_hidden(model, name)
-        ):
+        if self.model_hidden(model._name):
+            self._deny_field(model, "MODEL_HIDDEN")
+        if key in seen or len(seen) >= 12 or self.field_hidden(model, name):
             self._deny_field(model)
         field = model._fields.get(name)
         private_model = self.employee_directory if model._name == "hr.employee.public" else None
@@ -89,7 +107,7 @@ class ReadPolicy:
             not field or (not private_field and name not in privacy.DIRECTORY_FIELDS)
             or self.field_hidden(private_model, name)
         ):
-            self._deny_field(model)
+            self._deny_field(model, "PERSONAL_DATA")
         if field is None:
             # A missing field is reported by the caller after checking other inputs.
             for part in tail:
@@ -113,11 +131,11 @@ class ReadPolicy:
                 check = getattr(private_model, "check_field_access", None) or private_model._check_field_access
                 check(private_field, "read")
         except AccessError:
-            self._deny_field(model)
+            self._deny_field(model, "FIELD_ACCESS")
 
         comodel = model.env.get(getattr(field, "comodel_name", None))
         if comodel is not None and self.model_hidden(comodel._name):
-            self._deny_field(model)
+            self._deny_field(model, "MODEL_HIDDEN")
         next_seen = seen | {key}
         same_employee_version = False
         if tail:
@@ -136,12 +154,16 @@ class ReadPolicy:
                     and comodel._name == "hr.employee" and self.privacy.projection_allowed(model, tail[0])
                 )
                 if scoped_target and not (same_employee_version or public_directory_alias or stored_employee_identity):
-                    self._deny_field(model)
-            elif not comodel.has_access("read") or getattr(field, "bypass_search_access", False) or scoped_target:
+                    self._deny_field(model, "PERSONAL_DATA")
+            elif not comodel.has_access("read"):
+                self._deny_field(model, "MODEL_ACCESS")
+            elif getattr(field, "bypass_search_access", False):
                 self._deny_field(model)
+            elif scoped_target:
+                self._deny_field(model, "PERSONAL_DATA")
             self._check_path(comodel, tail, use, source=source, seen=next_seen)
 
-        if field.related:
+        if field.related and not (field.store and STORED_COPIES.get(key) == field.related):
             # Stock employee identity is materialized on the scoped employee
             # row. Validate the source field without selecting resource rows.
             stored_identity = (
@@ -165,11 +187,11 @@ class ReadPolicy:
         if use in ("filter", "aggregate", "group") and not tail and comodel is not None:
             target = _relation_model(model, field)
             if self.privacy.field_scoped(target, "id"):
-                self._deny_field(model)
+                self._deny_field(model, "PERSONAL_DATA")
         if self.privacy.strict and self.privacy.protected(model) and field.type in (
             "properties", "reference", "many2one_reference",
         ):
-            self._deny_field(model)
+            self._deny_field(model, "PERSONAL_DATA")
         if self.privacy.protected(model) and (not field.store or field.search):
             if (
                 use == "label" or same_employee_version
@@ -177,10 +199,10 @@ class ReadPolicy:
             ):
                 return
             if use != "project" or not self.privacy.projection_allowed(model, name):
-                self._deny_field(model)
+                self._deny_field(model, "PERSONAL_DATA")
 
-    def _deny_field(self, model):
-        raise OperationError("ACCESS_DENIED", model.env._("a requested field is hidden by this installation"))
+    def _deny_field(self, model, reason="FIELD_HIDDEN"):
+        raise FieldDenied(model, reason)
 
     def visible(self, model, name):
         try:
@@ -198,9 +220,52 @@ class ReadPolicy:
         return domain
 
 
+class FieldDenied(OperationError):
+    """ACCESS_DENIED for one field path, with a stable reason code.
+
+    FIELD_HIDDEN: deny-listed or credential-like. FIELD_ACCESS: Odoo field groups.
+    MODEL_HIDDEN / MODEL_ACCESS: the path crosses a model the agent may not read.
+    PERSONAL_DATA: the installation's personal-data privacy.
+    NOT_SORTABLE / NOT_FILTERABLE: the field cannot be used this way.
+    """
+
+    def __init__(self, model, reason, path=None):
+        _ = model.env._
+        if reason == "NOT_SORTABLE":
+            message = _("%(model)s.%(field)s cannot sort results: sort by a stored plain field (%(reason)s)",
+                        field=path, model=model._name, reason=reason)
+        elif reason == "NOT_FILTERABLE":
+            message = _("%(model)s.%(field)s cannot be used in a filter: filter on its name field (%(reason)s)",
+                        field=path, model=model._name, reason=reason)
+        elif path:
+            message = _("%(model)s.%(field)s is hidden by this installation (%(reason)s)",
+                        field=path, model=model._name, reason=reason)
+        else:
+            message = _("a requested field on %(model)s is hidden by this installation (%(reason)s)",
+                        model=model._name, reason=reason)
+        super().__init__("ACCESS_DENIED", message)
+        self.reason = reason
+
+
+def _unknown_model(env, name, policy):
+    """A guessed model name: not found, with close names the agent may read (never a hidden one)."""
+    names = [
+        other for other in difflib.get_close_matches(name, list(env.registry), n=20, cutoff=0.6)
+        if not policy.model_hidden(other) and not env[other]._abstract and not env[other]._transient
+        and env[other].has_access("read")
+    ][:3]
+    hint = " " + env._("Did you mean: %s?", ", ".join(names)) if names else ""
+    raise OperationError(
+        "RECORD_NOT_FOUND", env._("model %s does not exist.%s Call odoo.list_models to find models.", name, hint),
+    )
+
+
 def _read_model(env, name, policy, *, allow_directory=True):
-    if name not in env or policy.model_hidden(name):
+    # A deny-listed name is denied whether or not it is installed: no existence probing.
+    if policy.model_hidden(name):
         raise OperationError("ACCESS_DENIED", env._("this model is not available to the agent"))
+    if name not in env:
+        _unknown_model(env, name, policy)
     model = env[name]
     if allow_directory and name == "hr.employee" and not model.has_access("read") and "hr.employee.public" in env:
         policy.employee_directory = model
@@ -213,14 +278,30 @@ def _refuse(message):
     raise OperationError("VALIDATION_FAILED", message)
 
 
+def _suggest(name, fields):
+    """Up to three field names closest to ``name``, by spelling or by shared words.
+
+    ``fields`` maps names to labels, so ``weight`` finds ``weight_t`` and ``est_weight``.
+    """
+    words = set(name.split("_")) - {""}
+
+    def score(candidate):
+        label = fields[candidate].casefold()
+        shared = words & (set(candidate.split("_")) | set(label.split()))
+        spelling = difflib.SequenceMatcher(None, name, candidate).ratio()
+        return max(spelling, len(shared) / len(words) if words else 0, 0.8 if name in candidate else 0)
+
+    ranked = sorted(((score(candidate), candidate) for candidate in fields), key=lambda item: (-item[0], item[1]))
+    return [candidate for value, candidate in ranked if value >= 0.6][:3]
+
+
 def _unknown_field(model, name, policy):
     """Refuse an invented field, naming the closest real ones so the caller can correct itself."""
-    readable = [
-        f for f in model._fields
+    readable = {
+        f: field.string or f for f, field in model._fields.items()
         if not f.startswith("_") and policy.visible(model, f)
-    ]
-    close = difflib.get_close_matches(name, readable, n=3, cutoff=0.6)
-    close += [f for f in readable if name in f and f not in close][: 3 - len(close)]
+    }
+    close = _suggest(name, readable)
     if name in find.TIME_OFF_TYPE_FIELDS and (native := find.time_off_type_field(model)) in readable:
         close = [native, *(field for field in close if field != native)][:3]
     hint = " " + model.env._("Did you mean: %s?", ", ".join(close)) if close else ""
@@ -249,7 +330,7 @@ def _domain(model, value, policy, *, resolve_names=False):
         if not isinstance(term[1], str) or term[1] not in OPERATORS:
             _refuse(model.env._("invalid domain operator"))
         if policy.privacy.protected(model) and term[1] in ("child_of", "parent_of"):
-            policy._deny_field(model)
+            raise FieldDenied(model, "PERSONAL_DATA", term[0])
         path, operator, operand = term
         paths.append(path)
         if isinstance(operand, dict):
@@ -285,8 +366,9 @@ def _domain(model, value, policy, *, resolve_names=False):
         policy.require_model(directory)
         private = model.env["hr.employee"]
         directory_fields = {path.split(".", 1)[0] for path in employee_paths.values()}
-        if any(name not in directory._fields or policy.field_hidden(private, name) for name in directory_fields):
-            policy._deny_field(model)
+        for name in directory_fields:
+            if name not in directory._fields or policy.field_hidden(private, name):
+                raise FieldDenied(model, "PERSONAL_DATA", "employee_id." + name)
         policy.require_fields(directory, list(employee_paths.values()), use="filter")
         directory_scope = policy.scoped(directory, policy.privacy.employee_directory_scope(), directory_fields)
         # The authorized hop stays outside caller-controlled OR and NOT.
@@ -306,15 +388,15 @@ def _domain(model, value, policy, *, resolve_names=False):
     def replace_name(condition):
         if condition.field_expr == "display_name":
             if not label or label == "display_name":
-                policy._deny_field(model)
+                raise FieldDenied(model, "NOT_FILTERABLE", "display_name")
             field = _fields(model, [label], policy, use="filter")[0]
             if not field.store or field.search or field.type not in NAME_TYPES:
-                policy._deny_field(model)
+                raise FieldDenied(model, "NOT_FILTERABLE", "display_name")
             if label not in paths:
                 paths.append(label)
             return Domain(label, condition.operator, condition.value)
         if condition.field_expr.endswith(".display_name"):
-            policy._deny_field(model)
+            raise FieldDenied(model, "NOT_FILTERABLE", condition.field_expr)
         return condition
 
     def employee_condition(condition):
@@ -380,8 +462,9 @@ def _order(model, order, policy):
     terms = [term.lower().split() for term in order.split(",")]
     names = [term[0] for term in terms]
     fields = _fields(model, names, policy, use="order")
-    if any(field.type not in SCALAR_TYPES or not field.store for field in fields):
-        policy._deny_field(model)
+    for name, field in zip(names, fields):
+        if field.type not in SCALAR_TYPES or not field.store:
+            raise FieldDenied(model, "NOT_SORTABLE", name)
     if "id" not in names:
         terms.append(["id"])
     return ", ".join(" ".join(term) for term in terms), names
@@ -767,6 +850,30 @@ def _json_safe(value):
     return {"completed": True}
 
 
+class _NeedsConfirmation(Exception):
+    def __init__(self, action):
+        super().__init__("needs confirmation")
+        self.action = action
+
+
+def _is_wizard(value):
+    return isinstance(value, dict) and value.get("type") == "ir.actions.act_window" and value.get("target") == "new"
+
+
+def _confirmation(env, action, protected):
+    """What the agent tells the employee when a business action stopped at an Odoo dialog."""
+    wizard = action.get("res_model") if isinstance(action.get("res_model"), str) else ""
+    title = "" if protected else str(action.get("name") or "")[:120]
+    return {
+        "needsConfirmation": {"wizard": wizard[:80], **({"title": title} if title else {})},
+        "message": env._(
+            "Odoo asked a question before finishing (%s), so nothing was changed. "
+            "Ask the employee to open the record in Odoo, press the same button and answer it there.",
+            title or wizard or "dialog",
+        ),
+    }
+
+
 def _list_models(env, operation, policy):
     query = (operation.get("query") or "")[:100].lower()
     limit = min(int(operation.get("limit") or 30), 50)
@@ -790,6 +897,36 @@ def _list_models(env, operation, policy):
     return {"models": found}
 
 
+def _allowed(policy, model, name, use):
+    try:
+        policy.require_fields(model, [name], use=use)
+    except OperationError:
+        return False
+    return True
+
+
+def _field_uses(model, field, policy):
+    """The describe contract with Botify's schema map (packages/connectors/odoo/src/schema.ts).
+
+    ``stored`` is false for a computed value that is not a column, such as a
+    total. The others say whether ``aggregate``, a domain and ``order`` accept it.
+    """
+    name = field.name
+    searchable = field._description_searchable
+    if name == "display_name":
+        # A display_name filter runs on the stored name field (see _domain).
+        label = model._fields.get(model._rec_name)
+        searchable = bool(label and label.store and not label.search and label.type in NAME_TYPES)
+    return {
+        "stored": bool(field.store),
+        "aggregatable": bool(
+            field.store and field.type in AGGREGATE_TYPES and name != "id" and _allowed(policy, model, name, "aggregate")
+        ),
+        "filterable": bool(searchable and _allowed(policy, model, name, "filter")),
+        "sortable": bool(field.store and field.type in SCALAR_TYPES and _allowed(policy, model, name, "order")),
+    }
+
+
 def describe_model(model, policy):
     """Fields this employee may read (and whether they may write them) and the allowed methods."""
     env, model_name = model.env, model._name
@@ -809,6 +946,12 @@ def describe_model(model, policy):
             meta["help"] = help_text
         if field.relational:
             meta["relation"] = field.comodel_name
+            target = _relation_model(model, field)
+            if policy.model_hidden(target._name) or not target.has_access("read"):
+                # The agent cannot follow this link: say so before it plans a join.
+                meta["relationReadable"] = False
+            if field.type == "one2many" and field.inverse_name:
+                meta["inverse"] = field.inverse_name
         if classify.writable_problem(model, name):
             meta["readonly"] = True
         if field.required:
@@ -821,6 +964,7 @@ def describe_model(model, policy):
             meta["key"] = True
         if name in rules:
             meta["riskClass"] = rules[name]
+        meta.update(_field_uses(model, field, policy))
         described[name] = meta
     methods = [
         {"name": row.method, "riskClass": row.risk_class, "description": row.description or row.method, "params": row.schema()}
@@ -832,6 +976,51 @@ def describe_model(model, policy):
         result["fieldsHidden"] = True
     if classify.write_refused(env, model_name):
         result["writeRefused"] = True
+    return result
+
+
+def _currencies(model, policy, field, domain, records, complete):
+    """How many currencies the matched rows of a monetary field use, or None if unknown."""
+    getter = getattr(field, "get_currency_field", None)
+    name = getter(model) if getter else field.currency_field
+    currency = model._fields.get(name or "")
+    if currency is None or not policy.visible(model, name):
+        return None
+    if currency.store and _allowed(policy, model, name, "aggregate"):
+        return model._read_group(domain, [], [name + ":count_distinct"])[0][0]
+    return len(records.mapped(name)) if complete else None
+
+
+def _totals(model, policy, domain, names, records, rows, total):
+    """Sums of the requested quantities over every matched row, not only this page.
+
+    Stored fields are summed in SQL. A computed one only when every row was
+    returned. Odoo's own aggregator must be a sum, and money only in one currency.
+    """
+    complete = total == len(records)
+    totals, skipped, stored = {}, {}, []
+    for name in names:
+        field = model._fields[name]
+        if (
+            field.type not in AGGREGATE_TYPES or name in TOTAL_EXCLUDED
+            or getattr(field, "aggregator", "sum") != "sum"
+        ):
+            continue
+        in_sql = field.store and _allowed(policy, model, name, "aggregate")
+        if not in_sql and not complete:
+            skipped[name] = "partial"
+        elif field.type == "monetary" and _currencies(model, policy, field, domain, records, complete) != 1:
+            skipped[name] = "mixed_currencies"
+        elif in_sql:
+            stored.append(name)
+        else:
+            totals[name] = sum(row[name] or 0 for row in rows)
+    if stored:
+        sums = model._read_group(domain, [], [name + ":sum" for name in stored])[0]
+        totals.update(zip(stored, sums))
+    result = {"totals": {name: round(value or 0, 6) for name, value in totals.items()}} if totals else {}
+    if skipped:
+        result["totalsSkipped"] = skipped
     return result
 
 
@@ -861,9 +1050,12 @@ def _record_query(model, policy, operation, *, scope=Domain.TRUE, extra_fields=(
         scoped = scoped_query(used)
         records = model.search(scoped, offset=int(operation.get("offset") or 0), limit=limit, order=order)
         total = model.search_count(scoped)
-        result = {"records": _read_rows(records, names, policy), "total": total, **detail}
+        rows = _read_rows(records, names, policy)
+        result = {"records": rows, "total": total, **detail}
         if total > len(records):
             result["truncated"] = True
+        if total > 1:
+            result.update(_totals(model, policy, scoped, names, records, rows, total))
         return result
     if op == "count":
         return {"count": model.search_count(scoped_query(used)), **detail}
@@ -1031,7 +1223,16 @@ def run(env, operation):
         # classify() already required an active registry row and a valid contract.
         records = _existing(model, operation["ids"], policy)
         _check_unchanged(records, operation.get("expectedWriteDate"))
-        returned = getattr(records, operation["method"])(**(operation.get("kwargs") or {}))
+        try:
+            with env.cr.savepoint():
+                returned = getattr(records, operation["method"])(**(operation.get("kwargs") or {}))
+                if _is_wizard(returned):
+                    raise _NeedsConfirmation(returned)
+        except _NeedsConfirmation as question:
+            # Odoo asked a question (backorder, consumption) instead of finishing; its
+            # partial changes are rolled back so "not done" is the whole truth.
+            protected = not policy.privacy.scope(model).is_true() or policy.privacy.protected(model)
+            return {"completed": False, "ids": records.ids, **_confirmation(env, question.action, protected)}, None
         if not policy.privacy.scope(model).is_true() or policy.privacy.protected(model):
             # Protected business methods can return a record-derived scalar or action label.
             returned = {"type": "ir.actions.act_window"} if isinstance(returned, dict) and returned.get("type") else None

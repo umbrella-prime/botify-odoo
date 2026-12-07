@@ -86,6 +86,8 @@ const DEFAULT_LOOK = Object.freeze({
   mode: 'auto',
   title: '',
   avatarUrl: null,
+  /** The persona the frame computed (`HostLauncherAvatar` in the widget's `protocol.ts`), or none. */
+  avatar: null,
 });
 const LOOK_ENUMS = {
   position: ['right', 'left'],
@@ -117,6 +119,10 @@ const EDGE_PX = 8;
 const SHORTCUT = 'alt+shift+b';
 /** The selection a list may report: enough for "the selected records", within the 4 KB context. */
 const MAX_SELECTED = 200;
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+/** The agent's outline: only moves and curves through numbers, so it can only ever be a shape. */
+const AGENT_OUTLINE = /^M[-\d. ]+(?:Q[-\d. ]+)+Z$/;
+const AGENT_OUTLINE_CHARS = 16000;
 /** Launcher glyphs (24×24, filled), as on the website. */
 const ICONS = {
   chat: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z',
@@ -129,12 +135,30 @@ const ICONS = {
 const CLOSE_ICON =
   'M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z';
 
+/** The persona the frame computed: a plain outline and two colours, or a picture frame; else none. */
+function readAvatar(face) {
+  if (Object.prototype.toString.call(face) !== '[object Object]') return null;
+  const { kind, color, eye, outline, frame } = face;
+  if (
+    kind === 'agent' &&
+    HEX_COLOR.test(color) &&
+    HEX_COLOR.test(eye) &&
+    typeof outline === 'string' &&
+    outline.length <= AGENT_OUTLINE_CHARS &&
+    AGENT_OUTLINE.test(outline)
+  ) {
+    return { kind, color, eye, outline };
+  }
+  if (kind === 'image' && (frame === 'circle' || frame === 'rounded')) return { kind, frame };
+  return null;
+}
+
 /** A look from untrusted input: valid fields are kept, numbers clamped, the rest default. */
 export function readLook(value) {
   const look = { ...DEFAULT_LOOK };
   if (Object.prototype.toString.call(value) !== '[object Object]') return look;
   const field = (key) => (Object.hasOwn(value, key) ? value[key] : undefined);
-  if (typeof field('primary') === 'string' && /^#[0-9a-fA-F]{6}$/.test(field('primary'))) {
+  if (typeof field('primary') === 'string' && HEX_COLOR.test(field('primary'))) {
     look.primary = field('primary');
   }
   for (const [key, allowed] of Object.entries(LOOK_ENUMS)) {
@@ -161,6 +185,7 @@ export function readLook(value) {
   ) {
     look.avatarUrl = avatar;
   }
+  look.avatar = readAvatar(field('avatar'));
   return look;
 }
 
@@ -217,13 +242,34 @@ function onColor(hex) {
   return 1.05 / (luminance + 0.05) >= 3 ? '#ffffff' : '#111318';
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
 function icon(path) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
-  const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const shape = document.createElementNS(SVG_NS, 'path');
   shape.setAttribute('d', path);
   svg.appendChild(shape);
+  return svg;
+}
+
+/** The drawn agent, as the website draws it (`agent-face.ts`): its body and two blinking eyes. */
+function agentFace({ color, eye, outline }) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '-170 -170 340 340');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'agent');
+  const body = document.createElementNS(SVG_NS, 'path');
+  body.setAttribute('d', outline);
+  body.setAttribute('fill', color);
+  svg.appendChild(body);
+  for (const x of [-53, 27]) {
+    const rect = document.createElementNS(SVG_NS, 'rect');
+    const attributes = { class: 'agent-eye', x, y: -49, width: 26, height: 62, rx: 13, fill: eye };
+    for (const [name, value] of Object.entries(attributes)) rect.setAttribute(name, String(value));
+    svg.appendChild(rect);
+  }
   return svg;
 }
 
@@ -417,11 +463,18 @@ export const botifyAgentService = {
         return null;
       }
     };
+    /** The drawn persona of an avatar launcher, if the site has one. */
+    const agent = () =>
+      look.style === 'avatar' && look.avatar?.kind === 'agent' ? look.avatar : null;
+    /** The closed launcher shows a face (the drawn agent or the picture) instead of an icon. */
+    const faced = () => !open && (agent() !== null || avatar() !== null);
     const glyph = () => {
+      if (!open && agent()) return agentFace(agent());
       const picture = open ? null : avatar();
       if (!picture) return icon(open ? CLOSE_ICON : ICONS[look.icon]);
       const img = document.createElement('img');
-      img.className = 'face';
+      img.className =
+        look.avatar?.kind === 'image' && look.avatar.frame === 'rounded' ? 'face rounded' : 'face';
       img.alt = '';
       img.referrerPolicy = 'no-referrer';
       img.src = picture;
@@ -514,7 +567,7 @@ export const botifyAgentService = {
       launcher.classList.toggle('bounce', look.animation === 'bounce');
       launcher.classList.toggle('pulse', look.animation === 'pulse' && !open);
       const face = glyph();
-      launcher.classList.toggle('picture', !open && avatar() !== null);
+      launcher.classList.toggle('picture', faced());
       const nodes = [face];
       if (text) {
         const span = document.createElement('span');

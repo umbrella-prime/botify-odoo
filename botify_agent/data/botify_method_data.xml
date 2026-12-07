@@ -51,5 +51,25 @@
             <field name="risk_class">high_write</field>
             <field name="description">Mark the opportunity as won</field>
         </record>
+        <!-- Manufacturing. Odoo may answer with a backorder or consumption
+             question instead of finishing: the executor reports it, never success. -->
+        <record id="method_mrp_workorder_button_start" model="botify.agent.method">
+            <field name="model">mrp.workorder</field>
+            <field name="method">button_start</field>
+            <field name="risk_class">high_write</field>
+            <field name="description">Start the work order</field>
+        </record>
+        <record id="method_mrp_workorder_button_finish" model="botify.agent.method">
+            <field name="model">mrp.workorder</field>
+            <field name="method">button_finish</field>
+            <field name="risk_class">high_write</field>
+            <field name="description">Finish the work order</field>
+        </record>
+        <record id="method_mrp_production_button_mark_done" model="botify.agent.method">
+            <field name="model">mrp.production</field>
+            <field name="method">button_mark_done</field>
+            <field name="risk_class">high_write</field>
+            <field name="description">Produce: mark the manufacturing order as done</field>
+        </record>
     </data>
 </odoo>

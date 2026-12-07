@@ -13,6 +13,10 @@ class BotifyLeaveTypeOption(models.TransientModel):
     type_id = fields.Integer(required=True, readonly=True)
 
 
+# Classes never imply each other: each is enabled on its own.
+PLAIN_EDITS_HELP = "Each class is enabled separately. Without Low-risk changes, plain field edits stay blocked."
+
+
 class ResConfigSettings(models.TransientModel):
     _inherit = "res.config.settings"
 
@@ -21,8 +25,12 @@ class ResConfigSettings(models.TransientModel):
     botify_installation_key = fields.Char("Installation key", config_parameter="botify_agent.installation_key")
     botify_secret = fields.Char("Installation secret", config_parameter="botify_agent.secret", groups="base.group_system")
     botify_allow_low_write = fields.Boolean("Low-risk changes", config_parameter="botify_agent.allow_low_write")
-    botify_allow_high_write = fields.Boolean("High-impact changes", config_parameter="botify_agent.allow_high_write")
-    botify_allow_financial = fields.Boolean("Financial operations", config_parameter="botify_agent.allow_financial")
+    botify_allow_high_write = fields.Boolean(
+        "High-impact changes", config_parameter="botify_agent.allow_high_write", help=PLAIN_EDITS_HELP,
+    )
+    botify_allow_financial = fields.Boolean(
+        "Financial operations", config_parameter="botify_agent.allow_financial", help=PLAIN_EDITS_HELP,
+    )
     botify_allow_destructive = fields.Boolean("Deletions and cancellations", config_parameter="botify_agent.allow_destructive")
     botify_allow_external_communication = fields.Boolean(
         "Messages to external people", config_parameter="botify_agent.allow_external_communication"
@@ -71,6 +79,19 @@ class ResConfigSettings(models.TransientModel):
         "botify.agent.leave.type.option", relation="botify_settings_excluded_type_options_rel",
         string="Excluded leave types", groups="base.group_system",
     )
+
+    @api.onchange("botify_allow_low_write", "botify_allow_high_write", "botify_allow_financial")
+    def _onchange_botify_plain_edits(self):
+        if (self.botify_allow_high_write or self.botify_allow_financial) and not self.botify_allow_low_write:
+            return {"warning": {
+                "title": self.env._("Low-risk changes are off"),
+                "message": self.env._(
+                    "High-impact or financial operations are on, but Low-risk changes are off: "
+                    "plain field edits (a note, a quantity, a date) stay blocked. Enable Low-risk changes too "
+                    "if the agent should record them."
+                ),
+            }}
+        return None
 
     def _compute_botify_time_off_installed(self):
         for settings in self:

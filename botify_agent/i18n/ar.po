@@ -88,8 +88,30 @@ msgstr "يمكن تسجيل الطريقة مرة واحدة لكل نموذج."
 #. module: botify_agent
 #. odoo-python
 #: code:addons/botify_agent/services/executor.py:0
-msgid "a requested field is hidden by this installation"
-msgstr "أحد الحقول المطلوبة مخفي في إعدادات هذا الربط"
+#, python-format
+msgid "%(model)s.%(field)s cannot sort results: sort by a stored plain field (%(reason)s)"
+msgstr "لا يمكن ترتيب النتائج بالحقل %(model)s.%(field)s: رتّبها بحقل مخزَّن بسيط (%(reason)s)"
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "%(model)s.%(field)s cannot be used in a filter: filter on its name field (%(reason)s)"
+msgstr "لا يمكن استخدام الحقل %(model)s.%(field)s في التصفية: صفِّ بحقل الاسم (%(reason)s)"
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "%(model)s.%(field)s is hidden by this installation (%(reason)s)"
+msgstr "الحقل %(model)s.%(field)s مخفي في إعدادات هذا الربط (%(reason)s)"
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "a requested field on %(model)s is hidden by this installation (%(reason)s)"
+msgstr "أحد الحقول المطلوبة في %(model)s مخفي في إعدادات هذا الربط (%(reason)s)"
 
 #. module: botify_agent
 #. odoo-python
@@ -1221,3 +1243,55 @@ msgstr "الإجازات"
 #: code:addons/botify_agent/models/botify_event.py:0
 msgid "Time-off notification suppressed"
 msgstr "لم يُرسل إشعار الإجازة وفقًا للإعدادات"
+
+#. module: botify_agent
+#: model:botify.agent.method,description:botify_agent.method_mrp_workorder_button_start
+msgid "Start the work order"
+msgstr "ابدأ أمر العمل"
+
+#. module: botify_agent
+#: model:botify.agent.method,description:botify_agent.method_mrp_workorder_button_finish
+msgid "Finish the work order"
+msgstr "أنهِ أمر العمل"
+
+#. module: botify_agent
+#: model:botify.agent.method,description:botify_agent.method_mrp_production_button_mark_done
+msgid "Produce: mark the manufacturing order as done"
+msgstr "الإنتاج: حدّد أمر التصنيع على أنه منجز"
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_res_config_settings__botify_allow_financial
+#: model:ir.model.fields,help:botify_agent.field_res_config_settings__botify_allow_high_write
+msgid "Each class is enabled separately. Without Low-risk changes, plain field edits stay blocked."
+msgstr "تُفعَّل كل فئة على حدة. ما لم تُفعَّل التغييرات منخفضة المخاطر، تبقى تعديلات الحقول العادية ممنوعة."
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.res_config_settings_view_form
+msgid "Low-risk changes are off: plain field edits (a note, a quantity, a date) stay blocked."
+msgstr "التغييرات منخفضة المخاطر غير مفعّلة: تبقى تعديلات الحقول العادية (ملاحظة أو كمية أو تاريخ) ممنوعة."
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/models/res_config_settings.py:0
+msgid "Low-risk changes are off"
+msgstr "التغييرات منخفضة المخاطر غير مفعّلة"
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/models/res_config_settings.py:0
+msgid "High-impact or financial operations are on, but Low-risk changes are off: plain field edits (a note, a quantity, a date) stay blocked. Enable Low-risk changes too if the agent should record them."
+msgstr "العمليات عالية التأثير أو المالية مفعّلة، لكن التغييرات منخفضة المخاطر غير مفعّلة: تبقى تعديلات الحقول العادية (ملاحظة أو كمية أو تاريخ) ممنوعة. فعّل التغييرات منخفضة المخاطر أيضًا إذا أردت أن يسجّلها المساعد."
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "Odoo asked a question before finishing (%s), so nothing was changed. Ask the employee to open the record in Odoo, press the same button and answer it there."
+msgstr "طلب Odoo تأكيدًا قبل الإنهاء (%s)، لذلك لم يتغيّر شيء. اطلب من الموظف فتح السجل في Odoo والضغط على الزر نفسه والإجابة هناك."
+
+#. module: botify_agent
+#. odoo-python
+#: code:addons/botify_agent/services/executor.py:0
+#, python-format
+msgid "model %s does not exist.%s Call odoo.list_models to find models."
+msgstr "النموذج %s غير موجود.%s استخدم odoo.list_models للعثور على النماذج."

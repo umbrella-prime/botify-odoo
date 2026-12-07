@@ -1,7 +1,7 @@
 {
     "name": "Botify AI Assistant",
     "summary": "An AI assistant inside Odoo that works with each employee's own Odoo permissions",
-    "version": "20.0.3.1.0",
+    "version": "20.0.3.2.2",
     "category": "Productivity",
     "license": "LGPL-3",
     "author": "Umbrella Prime",

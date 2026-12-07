@@ -27,7 +27,10 @@ def error(code, message):
 def normalize(env, exception):
     """Return a bounded user-facing message without access details or tracebacks."""
     if isinstance(exception, OperationError):
-        return error(exception.code, exception)
+        result = error(exception.code, exception)
+        if reason := getattr(exception, "reason", None):
+            result["reason"] = reason
+        return result
     if isinstance(exception, (AccessError, MissingError)):
         return error("ACCESS_DENIED", env._("the requested records are unavailable"))
     if isinstance(exception, (ValidationError, UserError)):

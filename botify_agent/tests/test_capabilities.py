@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
@@ -21,6 +23,7 @@ class TestBotifyCapabilities(TransactionCase):
                 <form>
                     <header>
                         <button type="object" name="action_archive" string="Visible archive"/>
+                        <button type="object" name="open_commercial_entity" string="Registered action"/>
                         <button type="object" name="action_unarchive" string="Settings unarchive"
                                 groups="base.group_system"/>
                     </header>
@@ -53,6 +56,20 @@ class TestBotifyCapabilities(TransactionCase):
         operation = executor.check_operation(env, {"op": "capabilities", **options})
         return executor.run(env, operation)[0]
 
+    def test_the_menu_catalog_is_cached_until_odoo_clears_its_caches(self):
+        Menus = self.env["ir.ui.menu"]
+        with patch.object(capabilities, "_menu_catalog", wraps=capabilities._menu_catalog) as catalog:
+            # A menu change clears Odoo's caches, on 19 and 20 alike.
+            Menus.create({"name": "Botify Cache Probe", "parent_id": self.root_menu.id})
+            first = self._manifest(self.employee)
+            self.assertEqual(self._manifest(self.employee), first)
+            self.assertEqual(catalog.call_count, 1)
+            self._manifest(self.env.ref("base.user_admin"))
+            self.assertEqual(catalog.call_count, 2)
+            Menus.create({"name": "Botify Cache Probe 2", "parent_id": self.root_menu.id})
+            self._manifest(self.employee)
+            self.assertEqual(catalog.call_count, 3)
+
     def test_menu_app_and_matching_window_model_are_bounded_and_deterministic(self):
         first = self._manifest(self.employee)
         second = self._manifest(self.employee)
@@ -79,6 +96,9 @@ class TestBotifyCapabilities(TransactionCase):
         view = self._manifest(self.employee, app=app, model="res.partner")["details"][0]
         self.assertIn("action_archive", [b["name"] for b in view["buttons"]])
         self.assertNotIn("action_unarchive", [b["name"] for b in view["buttons"]])
+        buttons = {b["name"]: b for b in view["buttons"]}
+        self.assertIs(buttons["action_archive"]["callable"], False)
+        self.assertNotIn("riskClass", buttons["action_archive"])
         config.write_parameter(self.env, "botify_agent.refused_read_fields", "res.partner.name")
         update = self._manifest(self.employee, model="res.partner")["details"][0]
         self.assertNotIn("name", update["fields"])
@@ -163,3 +183,24 @@ class TestBotifyCapabilities(TransactionCase):
                 detail = self._manifest(self.employee, model=model)["details"][0]
                 self.assertEqual(detail["fields"][native]["relation"], relation)
                 self.assertNotIn(other, detail["fields"])
+
+    def test_registered_buttons_are_callable_and_the_registry_changes_the_hash(self):
+        env = self.env(user=self.employee.id, su=False)
+        before = capabilities.manifest_hash(env)
+        row = self.env["botify.agent.method"].create({
+            "model": "res.partner", "method": "open_commercial_entity", "risk_class": "low_write",
+        })
+        registered = capabilities.manifest_hash(env)
+        self.assertNotEqual(before, registered)
+        index = self._manifest(self.employee)
+        app = next(app["id"] for app in index["apps"] if app["name"] == "Botify Manifest Contacts")
+        buttons = {b["name"]: b for b in self._manifest(self.employee, app=app, model="res.partner")["details"][0]["buttons"]}
+        self.assertEqual(
+            buttons["open_commercial_entity"],
+            {"name": "open_commercial_entity", "label": "Registered action", "callable": True, "riskClass": "low_write"},
+        )
+        self.assertIs(buttons["action_archive"]["callable"], False)
+        row.active = False
+        self.assertNotEqual(capabilities.manifest_hash(env), registered)
+        buttons = {b["name"]: b for b in self._manifest(self.employee, app=app, model="res.partner")["details"][0]["buttons"]}
+        self.assertIs(buttons["open_commercial_entity"]["callable"], False)

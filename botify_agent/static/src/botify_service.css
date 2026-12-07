@@ -218,15 +218,45 @@
   background: #22c55e;
   box-shadow: 0 0 0 2px #fff;
 }
+/* The agent's face is the button: no disc behind it, and a shadow that follows its shape. */
 .o_botify_widget .launcher.picture {
   background: transparent;
   overflow: visible;
+  box-shadow: none;
+  filter: drop-shadow(0 2px 3px rgba(15, 17, 26, 0.2)) drop-shadow(0 8px 14px rgba(15, 17, 26, 0.18));
+}
+.o_botify_widget .launcher.picture:hover {
+  box-shadow: none;
 }
 .o_botify_widget .launcher .face {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  object-fit: cover;
+  object-fit: contain;
+}
+.o_botify_widget .launcher .face.rounded {
+  border-radius: 28%;
+}
+/* The drawn agent (as `agent-face.ts` on websites), with its blink. */
+.o_botify_widget .launcher svg.agent {
+  width: var(--bw-size);
+  height: var(--bw-size);
+  overflow: visible;
+}
+.o_botify_widget .launcher svg.agent .agent-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: o_botify_blink 5.2s ease-in-out infinite;
+}
+@keyframes o_botify_blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
 }
 .o_botify_widget .launcher.movable {
   touch-action: none;
@@ -309,6 +339,9 @@
 }
 .o_botify_dark .o_botify_panel {
   background: #111217;
+}
+.o_botify_dark.o_botify_docked .o_botify_panel {
+  border-inline-start-color: rgba(238, 240, 245, 0.12);
 }
 
 /* A launcher moved into the upper half opens the panel below it. */
@@ -393,6 +426,7 @@
   }
   .o_botify_widget .launcher,
   .o_botify_widget .launcher::before,
+  .o_botify_widget .launcher svg.agent .agent-eye,
   .o_botify_widget .teaser {
     animation: none !important;
   }
