@@ -967,7 +967,8 @@ def describe_model(model, policy):
         meta.update(_field_uses(model, field, policy))
         described[name] = meta
     methods = [
-        {"name": row.method, "riskClass": row.risk_class, "description": row.description or row.method, "params": row.schema()}
+        {"name": row.method, "riskClass": row.risk_class, "description": row.description or row.method, "params": row.schema(),
+         "maxRecords": row.max_records if row.record_arity == "many" else 1}
         for row in env["botify.agent.method"].search([("model", "=", model_name), ("active", "=", True)])
     ]
     title = env["ir.model"]._get(model_name).name or model_name

@@ -65,6 +65,15 @@
             <field name="risk_class">high_write</field>
             <field name="description">Finish the work order</field>
         </record>
+        <!-- Odoo 19's "Mark as Done" on a work order; several at once, one approval. -->
+        <record id="method_mrp_workorder_action_mark_as_done" model="botify.agent.method">
+            <field name="model">mrp.workorder</field>
+            <field name="method">action_mark_as_done</field>
+            <field name="risk_class">high_write</field>
+            <field name="record_arity">many</field>
+            <field name="max_records">50</field>
+            <field name="description">Mark the work orders as done</field>
+        </record>
         <record id="method_mrp_production_button_mark_done" model="botify.agent.method">
             <field name="model">mrp.production</field>
             <field name="method">button_mark_done</field>

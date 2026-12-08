@@ -199,6 +199,15 @@ class TestBotifyProductionReads(TransactionCase):
         self.assertTrue(done["completed"], done)
         self.assertEqual(production.state, "done")
 
+    def test_several_workorders_are_marked_done_in_one_call(self):
+        orders = self._confirmed_production().workorder_ids | self._confirmed_production().workorder_ids
+        done = self._call("mrp.workorder", "action_mark_as_done", orders.ids)
+        self.assertTrue(done["completed"], done)
+        self.assertEqual(set(orders.mapped("state")), {"done"})
+        described = self._execute(self.worker, "mrp.workorder", "describe_model")
+        limits = {method["name"]: method["maxRecords"] for method in described["methods"]}
+        self.assertEqual((limits["action_mark_as_done"], limits["button_start"]), (50, 1))
+
     def test_a_backorder_question_is_reported_and_changes_nothing(self):
         production = self._confirmed_production(quantity=2)
         production.qty_producing = 1
