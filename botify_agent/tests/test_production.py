@@ -5,7 +5,7 @@ from unittest.mock import patch
 from odoo import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
-from ..services import classify, executor
+from ..services import classify, config, executor
 from ..services.errors import OperationError
 
 
@@ -215,11 +215,58 @@ class TestBotifyProductionReads(TransactionCase):
         state = production.state
         answer = self._call("mrp.production", "button_mark_done", production.ids)
         self.assertIs(answer["completed"], False, answer)
-        self.assertEqual(answer["needsConfirmation"]["wizard"], "mrp.production.backorder")
+        self.assertEqual(answer["wizard"]["model"], "mrp.production.backorder")
+        self.assertIn("action_backorder", [button["name"] for button in answer["wizard"]["buttons"]])
         self.assertIn("nothing was changed", answer["message"])
         self.assertEqual(answer["ids"], production.ids)
         production.invalidate_recordset()
         self.assertEqual((production.state, production.qty_producing), (state, 1))
+
+    def _call_wizard(self, model, method, ids, *wizards):
+        env = self.env(user=self.worker.id, su=False)
+        operation = executor.check_operation(
+            env, {"op": "call_wizard", "model": model, "method": method, "ids": ids, "wizards": list(wizards)},
+        )
+        self.assertEqual(classify.classify(env, operation), "high_write")
+        return executor.run(env, operation)[0]
+
+    def test_the_backorder_question_is_answered_in_one_operation(self):
+        production = self._confirmed_production(quantity=2)
+        production.qty_producing = 1
+        production.flush_recordset()
+        done = self._call_wizard(
+            "mrp.production", "button_mark_done", production.ids,
+            {"model": "mrp.production.backorder", "button": "action_backorder"},
+        )
+        self.assertTrue(done["completed"], done)
+        self.assertEqual(production.state, "done")
+        backorder = self.env["mrp.production"].search([("product_id", "=", production.product_id.id), ("id", "!=", production.id)])
+        self.assertEqual(backorder.product_qty, 1)
+
+    def test_a_consumption_warning_is_answered_in_one_operation(self):
+        if "consumption" not in self.env["mrp.bom"]._fields:
+            self.skipTest("this Odoo has no consumption warning on bills of materials")
+        production = self._confirmed_production()
+        component = self.env["product.product"].create({"name": "Steel Plate", "type": "consu"})
+        production.bom_id.write({
+            "consumption": "warning", "bom_line_ids": [Command.create({"product_id": component.id, "product_qty": 1})],
+        })
+        production.action_cancel()
+        production = self.env["mrp.production"].create({
+            "product_id": production.product_id.id, "bom_id": production.bom_id.id, "product_qty": 1,
+        })
+        production.action_confirm()
+        production.qty_producing = 1
+        production.move_raw_ids.write({"quantity": 3, "picked": True})
+        production.flush_recordset()
+        answer = self._call("mrp.production", "button_mark_done", production.ids)
+        self.assertEqual(answer.get("wizard", {}).get("model"), "mrp.consumption.warning", answer)
+        done = self._call_wizard(
+            "mrp.production", "button_mark_done", production.ids,
+            {"model": "mrp.consumption.warning", "button": "action_confirm"},
+        )
+        self.assertTrue(done["completed"], done)
+        self.assertEqual(production.state, "done")
 
     def test_a_status_write_names_the_business_actions_instead(self):
         production = self._confirmed_production()
@@ -237,8 +284,9 @@ class TestBotifyProductionReads(TransactionCase):
         described = self._execute(self.worker, "mrp.production", "describe_model")
         self.assertTrue(described["fields"]["state"]["readonly"])
         self.assertIn("button_mark_done", [method["name"] for method in described["methods"]])
-        # Without registered actions the plain refusal stays.
+        # Without registered actions (and keeping to the list) the plain refusal stays.
         self.env.ref("botify_agent.method_mrp_production_button_mark_done").active = False
+        config.write_parameter(self.env, "botify_agent.button_mode", "listed_only")
         self.assertEqual(classify.writable_problem(env["mrp.production"], "state"), "field_not_writable:state")
 
     def test_settings_warn_when_plain_edits_stay_blocked(self):

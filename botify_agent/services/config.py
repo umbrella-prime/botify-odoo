@@ -55,6 +55,16 @@ def get_settings(env):
     }
 
 
+BUTTON_MODES = ("confirm", "listed_only")
+
+
+def button_mode(env):
+    """confirm: any form button the employee could press, with confirmation (new installs);
+    listed_only: only the listed business actions, as before 3.4 (upgraded installs)."""
+    mode = _param(env, "button_mode")
+    return mode if mode in BUTTON_MODES else "confirm"
+
+
 def _csv_param(env, key):
     names = (_param(env, key) or "").split(",")
     return {name.strip() for name in names if name.strip()}

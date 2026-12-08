@@ -687,6 +687,7 @@ msgstr "تُحفظ النتيجة لفترة قصيرة لإرجاعها عند 
 
 #. module: botify_agent
 #: model:ir.model.fields,field_description:botify_agent.field_botify_agent_event__kind
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__kind
 msgid "Kind"
 msgstr "النوع"
 
@@ -1044,6 +1045,7 @@ msgstr "بعض السجلات غير موجودة أو حُذفت"
 
 #. module: botify_agent
 #: model:ir.model.fields,field_description:botify_agent.field_botify_agent_event__state
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__state
 msgid "State"
 msgstr "الحالة"
 
@@ -1295,3 +1297,200 @@ msgstr "طلب Odoo تأكيدًا قبل الإنهاء (%s)، لذلك لم ي
 #, python-format
 msgid "model %s does not exist.%s Call odoo.list_models to find models."
 msgstr "النموذج %s غير موجود.%s استخدم odoo.list_models للعثور على النماذج."
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_res_config_settings__botify_button_mode
+msgid "Agent can use Odoo buttons"
+msgstr "يمكن للمساعد استخدام أزرار أودو"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__res_config_settings__botify_button_mode__confirm
+msgid "Any button the employee can press, with confirmation"
+msgstr "أي زر يستطيع الموظف الضغط عليه، بعد تأكيده"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__res_config_settings__botify_button_mode__listed_only
+msgid "Only the listed business actions"
+msgstr "إجراءات العمل المدرجة فقط"
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_res_config_settings__botify_button_mode
+msgid "The agent may press a visible form button only when the employee could press it, and only after the employee confirms. Listed only keeps the agent to the business actions in the Botify action list."
+msgstr "لا يضغط المساعد على زر ظاهر في النموذج إلا إذا كان الموظف يستطيع الضغط عليه، وبعد أن يؤكد الموظف ذلك. خيار \"المدرجة فقط\" يحصر المساعد في إجراءات العمل الموجودة في قائمة إجراءات بوتيفاي."
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_agent_operation__gap_reason
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__kind__gap
+msgid "Capability gap"
+msgstr "فجوة في القدرات"
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_botify_agent_operation__gap_reason
+msgid "Why the agent could not do this (a refused button, field or method), for coverage reports."
+msgstr "سبب عدم تمكّن المساعد من تنفيذ هذا الطلب (زر أو حقل أو إجراء مرفوض)، لتقارير التغطية."
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_agent_operation__gap_model
+msgid "Gap model"
+msgstr "نموذج الفجوة"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_agent_operation__gap_target
+msgid "Gap target"
+msgstr "موضع الفجوة"
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_botify_agent_operation__gap_target
+msgid "The button, method or field the agent could not use."
+msgstr "الزر أو الإجراء أو الحقل الذي لم يتمكن المساعد من استخدامه."
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.botify_operation_view_search
+msgid "Capability gaps"
+msgstr "فجوات القدرات"
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.botify_operation_view_search
+msgid "Gap"
+msgstr "الفجوة"
+
+#. module: botify_agent
+#: model:ir.model,name:botify_agent.model_botify_coverage_line
+msgid "Botify coverage line"
+msgstr "سطر تغطية Botify"
+
+#. module: botify_agent
+#: model:ir.actions.server,name:botify_agent.action_botify_coverage
+#: model_terms:ir.ui.view,arch_db:botify_agent.res_config_settings_view_form
+msgid "Botify coverage"
+msgstr "تغطية Botify"
+
+#. module: botify_agent
+#: model:ir.ui.menu,name:botify_agent.menu_botify_coverage
+msgid "Coverage"
+msgstr "التغطية"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_agent_method__raise_only
+msgid "Only raises the risk"
+msgstr "يرفع درجة الخطورة فقط"
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_botify_agent_method__raise_only
+msgid "Lists nothing: a form button the agent may already use is classed at least this risk. Archive the row to deny the button instead."
+msgstr "لا يضيف أي إجراء: زر النموذج الذي يستطيع المساعد استخدامه يُصنَّف بهذه الدرجة من الخطورة على الأقل. لمنع الزر، أرشِف هذا السطر."
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__kind__app
+msgid "Installed app"
+msgstr "تطبيق مثبّت"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__kind__custom_model
+msgid "Custom model"
+msgstr "نموذج مخصّص"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__kind__button
+msgid "Button"
+msgstr "زر"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__label
+msgid "Label"
+msgstr "العنوان"
+
+#. module: botify_agent
+#: model:ir.model.fields,help:botify_agent.field_botify_coverage_line__name
+msgid "The app, model, button or the button, method or field the agent could not use."
+msgstr "التطبيق أو النموذج أو الزر، أو الزر أو الإجراء أو الحقل الذي لم يتمكن المساعد من استخدامه."
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__state__usable
+msgid "Usable"
+msgstr "متاح"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__state__listed
+msgid "Listed"
+msgstr "مُدرج"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__state__denied
+msgid "Denied"
+msgstr "ممنوع"
+
+#. module: botify_agent
+#: model:ir.model.fields.selection,name:botify_agent.selection__botify_coverage_line__state__off
+msgid "Off (listed actions only)"
+msgstr "غير مفعّل (الإجراءات المُدرجة فقط)"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__raise_to
+msgid "Raise to"
+msgstr "رفع إلى"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__reason
+msgid "Reason"
+msgstr "السبب"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__count
+msgid "Count"
+msgstr "العدد"
+
+#. module: botify_agent
+#: model:ir.model.fields,field_description:botify_agent.field_botify_coverage_line__last_seen
+msgid "Last seen"
+msgstr "آخر ظهور"
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.botify_coverage_line_view_list
+msgid "Raise risk"
+msgstr "رفع الخطورة"
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.botify_coverage_line_view_list
+msgid "Deny"
+msgstr "منع"
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.botify_coverage_line_view_list
+msgid "The agent will never press this button. Continue?"
+msgstr "لن يضغط المساعد على هذا الزر أبدًا. هل تريد المتابعة؟"
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.botify_coverage_line_view_search
+msgid "Buttons"
+msgstr "الأزرار"
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.res_config_settings_view_form
+msgid "Apps, custom models and buttons the agent can use, what it could not do, and one-click deny or stricter risk per button."
+msgstr "التطبيقات والنماذج المخصّصة والأزرار التي يستطيع المساعد استخدامها، وما لم يستطع فعله، مع منع أي زر أو رفع خطورته بنقرة واحدة."
+
+#. module: botify_agent
+#: model_terms:ir.ui.view,arch_db:botify_agent.res_config_settings_view_form
+msgid "Open coverage"
+msgstr "فتح التغطية"
+
+#. module: botify_agent
+#: code:addons/botify_agent/models/botify_coverage.py
+msgid "Only an administrator can change what the agent may do."
+msgstr "يمكن للمسؤول فقط تغيير ما يُسمح للمساعد بفعله."
+
+#. module: botify_agent
+#: code:addons/botify_agent/models/botify_coverage.py
+msgid "Pick a stricter risk for a button the agent can use."
+msgstr "اختر درجة خطورة أعلى لزر يستطيع المساعد استخدامه."
+
+#. module: botify_agent
+#: code:addons/botify_agent/models/botify_coverage.py
+msgid "%(risk)s is not stricter than the button's risk now."
+msgstr "%(risk)s ليست أعلى من خطورة الزر الحالية."
+
+#. module: botify_agent
+#: code:addons/botify_agent/models/botify_coverage.py
+msgid "Only a button can be denied or given a stricter risk here."
+msgstr "هنا يمكن منع الأزرار أو رفع خطورتها فقط."

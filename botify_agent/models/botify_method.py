@@ -35,6 +35,11 @@ class BotifyAgentMethod(models.Model):
     record_arity = fields.Selection([("one", "Exactly one record"), ("many", "One or more records")], required=True, default="one")
     max_records = fields.Integer(default=1, required=True)
     active = fields.Boolean(default=True)
+    raise_only = fields.Boolean(
+        "Only raises the risk",
+        help="Lists nothing: a form button the agent may already use is classed at least this risk. "
+             "Archive the row to deny the button instead.",
+    )
 
     _unique_method = models.Constraint("unique(model, method)", "A method is registered once per model.")
 

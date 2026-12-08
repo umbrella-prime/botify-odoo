@@ -40,6 +40,14 @@ class ResConfigSettings(models.TransientModel):
         config_parameter="botify_agent.allow_simple_changes_without_confirmation",
         help="Allow enabled low-risk changes without asking employees to confirm when Botify also allows it.",
     )
+    botify_button_mode = fields.Selection(
+        [("confirm", "Any button the employee can press, with confirmation"), ("listed_only", "Only the listed business actions")],
+        string="Agent can use Odoo buttons",
+        default="confirm",
+        config_parameter="botify_agent.button_mode",
+        help="The agent may press a visible form button only when the employee could press it, and only after the employee confirms. "
+        "Listed only keeps the agent to the business actions in the Botify action list.",
+    )
     botify_refused_write_models = fields.Char(
         "Additional models protected from writes", config_parameter="botify_agent.refused_write_models",
         help="Comma-separated technical model names. Botify refuses changes and business actions on these models.",

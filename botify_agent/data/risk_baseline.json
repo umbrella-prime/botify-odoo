@@ -110,6 +110,36 @@
       "button_validate": "high_write"
     }
   },
+  "buttonVerbs": {
+    "destructive": [
+      "archive",
+      "cancel",
+      "delete",
+      "discard",
+      "purge",
+      "refuse",
+      "reject",
+      "remove",
+      "scrap",
+      "unlink",
+      "void"
+    ],
+    "external_communication": [
+      "email",
+      "invite",
+      "mail",
+      "message",
+      "notify",
+      "publish",
+      "send",
+      "sendmail",
+      "sent",
+      "share",
+      "sms",
+      "whatsapp"
+    ],
+    "financial": ["bill", "credit", "debit", "invoice", "pay", "payment", "reconcile", "refund"]
+  },
   "lowRiskFieldTypes": [
     "boolean",
     "char",

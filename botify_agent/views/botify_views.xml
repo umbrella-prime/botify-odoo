@@ -15,6 +15,8 @@
                 <field name="risk_class"/>
                 <field name="status" decoration-danger="status in ('failed', 'aborted')" decoration-success="status == 'done'"/>
                 <field name="error_code" optional="show"/>
+                <field name="gap_reason" optional="hide"/>
+                <field name="gap_target" optional="hide"/>
                 <field name="latency_ms" optional="hide"/>
                 <field name="call_id" optional="hide"/>
                 <field name="run_id" optional="hide"/>
@@ -33,6 +35,8 @@
                 <field name="call_id"/>
                 <field name="run_id"/>
                 <filter name="failed" string="Failed" domain="[('status', 'in', ('failed', 'aborted'))]"/>
+                <filter name="gaps" string="Capability gaps" domain="[('gap_reason', '!=', False)]"/>
+                <filter name="group_gap" string="Gap" context="{'group_by': 'gap_reason'}"/>
             </search>
         </field>
     </record>
@@ -81,6 +85,7 @@
                 <field name="params_schema"/>
                 <field name="record_arity"/>
                 <field name="max_records"/>
+                <field name="raise_only" optional="show"/>
                 <field name="active" widget="boolean_toggle"/>
             </list>
         </field>
@@ -96,6 +101,53 @@
                 <field name="risk_class"/>
             </list>
         </field>
+    </record>
+
+    <record id="botify_coverage_line_view_list" model="ir.ui.view">
+        <field name="name">botify.coverage.line.list</field>
+        <field name="model">botify.coverage.line</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" create="0" delete="0">
+                <field name="kind" column_invisible="1"/>
+                <field name="model"/>
+                <field name="name"/>
+                <field name="label"/>
+                <field name="state" decoration-success="state in ('usable', 'listed')" decoration-danger="state == 'denied'" widget="badge"/>
+                <field name="risk_class"/>
+                <field name="reason"/>
+                <field name="count"/>
+                <field name="last_seen"/>
+                <field name="raise_to" invisible="kind != 'button' or state not in ('usable', 'listed')"/>
+                <button name="action_raise_risk" type="object" string="Raise risk" icon="fa-arrow-up"
+                        invisible="kind != 'button' or state not in ('usable', 'listed') or not raise_to"/>
+                <button name="action_deny" type="object" string="Deny" icon="fa-ban" class="text-danger"
+                        invisible="kind != 'button' or state == 'denied'"
+                        confirm="The agent will never press this button. Continue?"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="botify_coverage_line_view_search" model="ir.ui.view">
+        <field name="name">botify.coverage.line.search</field>
+        <field name="model">botify.coverage.line</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="model"/>
+                <field name="name"/>
+                <filter name="buttons" string="Buttons" domain="[('kind', '=', 'button')]"/>
+                <filter name="gaps" string="Capability gaps" domain="[('kind', '=', 'gap')]"/>
+                <filter name="by_kind" string="Kind" context="{'group_by': 'kind'}"/>
+                <filter name="by_model" string="Model" context="{'group_by': 'model'}"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_botify_coverage" model="ir.actions.server">
+        <field name="name">Botify coverage</field>
+        <field name="model_id" ref="model_botify_coverage_line"/>
+        <field name="group_ids" eval="[(4, ref('base.group_system'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = model.action_open()</field>
     </record>
 
     <record id="action_botify_operations" model="ir.actions.act_window">
@@ -121,6 +173,7 @@
     </record>
 
     <menuitem id="menu_botify_root" name="Botify Agent" parent="base.menu_administration" sequence="90" groups="base.group_system"/>
+    <menuitem id="menu_botify_coverage" name="Coverage" parent="menu_botify_root" action="action_botify_coverage" sequence="5"/>
     <menuitem id="menu_botify_operations" name="Operations" parent="menu_botify_root" action="action_botify_operations" sequence="10"/>
     <menuitem id="menu_botify_events" name="Notifications" parent="menu_botify_root" action="action_botify_events" sequence="15"/>
     <menuitem id="menu_botify_methods" name="Business actions" parent="menu_botify_root" action="action_botify_methods" sequence="20"/>

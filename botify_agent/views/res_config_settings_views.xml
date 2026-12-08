@@ -37,6 +37,13 @@
                         <setting id="botify_allow_simple_changes_without_confirmation_setting">
                             <field name="botify_allow_simple_changes_without_confirmation"/>
                         </setting>
+                        <setting id="botify_button_mode_setting">
+                            <field name="botify_button_mode"/>
+                        </setting>
+                        <setting id="botify_coverage_setting" string="Botify coverage"
+                                 help="Apps, custom models and buttons the agent can use, what it could not do, and one-click deny or stricter risk per button.">
+                            <button name="%(botify_agent.action_botify_coverage)d" type="action" string="Open coverage" icon="oi-arrow-right" class="btn-link"/>
+                        </setting>
                         <setting id="botify_refused_write_models_setting">
                             <field name="botify_refused_write_models" placeholder="res.partner.category, product.template"/>
                         </setting>

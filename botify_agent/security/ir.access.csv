@@ -6,3 +6,4 @@ access_botify_field_rule_admin,botify.agent.field_rule admin,botify.agent.field_
 access_botify_operation_admin,botify.agent.operation admin,botify.agent.operation,base.group_system,r,
 access_botify_event_admin,botify.agent.event admin,botify.agent.event,base.group_system,r,
 access_botify_leave_type_option_admin,botify.agent.leave.type.option admin,botify.agent.leave.type.option,base.group_system,cr,
+access_botify_coverage_line_admin,botify.coverage.line admin,botify.coverage.line,base.group_system,crud,
