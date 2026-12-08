@@ -1,0 +1,101 @@
+{
+  "description": "Button risk classes: classify.py button_class and classify.ts buttonClass must agree on every case.",
+  "cases": [
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_approve",
+      "label": "Approve",
+      "riskClass": "high_write"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_send_quote",
+      "label": "",
+      "riskClass": "external_communication"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_notify",
+      "label": "Tell the customer",
+      "riskClass": "external_communication"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_done",
+      "label": "Email customer",
+      "riskClass": "external_communication"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_cancel_and_send",
+      "label": "",
+      "riskClass": "destructive"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_pay",
+      "label": "",
+      "riskClass": "financial"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "button_x_reject",
+      "label": "Reject",
+      "riskClass": "destructive"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_x_sendout",
+      "label": "",
+      "riskClass": "high_write"
+    },
+    {
+      "model": "account.move",
+      "method": "action_x_review",
+      "label": "",
+      "riskClass": "financial"
+    },
+    {
+      "model": "res.partner",
+      "method": "action_x_approve",
+      "label": "",
+      "riskClass": "high_write"
+    },
+    {
+      "model": "sale.order",
+      "method": "action_quotation_sent",
+      "label": "Mark as sent",
+      "riskClass": "external_communication"
+    },
+    {
+      "model": "x_zoo.request",
+      "method": "action_sendmail",
+      "label": "",
+      "riskClass": "external_communication"
+    },
+    {
+      "model": "account.move",
+      "method": "button_cancel",
+      "label": "Cancel",
+      "riskClass": "financial"
+    },
+    {
+      "model": "account.payment",
+      "method": "action_cancel",
+      "label": "Cancel",
+      "riskClass": "financial"
+    },
+    {
+      "model": "purchase.order",
+      "method": "button_cancel",
+      "label": "Cancel",
+      "riskClass": "destructive"
+    },
+    {
+      "model": "sale.order",
+      "method": "action_confirm",
+      "label": "Send and confirm",
+      "riskClass": "external_communication"
+    }
+  ]
+}

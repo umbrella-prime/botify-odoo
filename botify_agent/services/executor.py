@@ -9,11 +9,12 @@ Odoo's access rights and record rules apply alongside the installation's read pr
 import difflib
 import re
 
-from odoo import fields as odoo_fields
+from odoo import fields as odoo_fields, models
 from odoo.exceptions import AccessError
 from odoo.fields import Domain
+from odoo.tools.safe_eval import safe_eval
 
-from . import capabilities, classify, config, errors, find, privacy
+from . import capabilities, classify, config, errors, find, privacy, profile
 from .errors import OperationError
 
 LIMITS = {"records": 80, "fields": 25, "domain": 50, "in_values": 200, "bulk": 50, "references": 50, "groupby": 3, "values": 40, "text": 20000}
@@ -28,6 +29,9 @@ OPERATORS = {"=", "!=", ">", ">=", "<", "<=", "like", "ilike", "not like", "not 
 ALLOWED_CONTEXT = ("lang", "tz", "allowed_company_ids")
 SELECTION_CHOICES = 50
 FIELD_HELP_CHARS = 200
+BUTTONS = 24
+WIZARD_STEPS = 3
+WIZARD_FIELDS = 30
 # Audit, chatter and other plumbing fields: never "key" (same list as Botify's schema map).
 TECHNICAL_FIELD = re.compile(
     r"^(id|display_name|create_uid|create_date|write_uid|write_date|__last_update)$|^(message|activity|website_message|rating)_"
@@ -305,7 +309,11 @@ def _unknown_field(model, name, policy):
     if name in find.TIME_OFF_TYPE_FIELDS and (native := find.time_off_type_field(model)) in readable:
         close = [native, *(field for field in close if field != native)][:3]
     hint = " " + model.env._("Did you mean: %s?", ", ".join(close)) if close else ""
-    _refuse(model.env._("unknown field %s on %s.%s Call odoo.describe_model to see the real fields.", name, model._name, hint))
+    raise OperationError(
+        "VALIDATION_FAILED",
+        model.env._("unknown field %s on %s.%s Call odoo.describe_model to see the real fields.", name, model._name, hint),
+        errors.gap(model._name, name if name in model._fields else None, "unknown_field"),
+    )
 
 
 def _ids(env, value, maximum):
@@ -503,8 +511,9 @@ def _batch_row(env, model, op, index, row, rules, policy):
             if op == "write_batch":
                 _check_nested_values(model, row["values"], policy)
                 record = _existing(model, [row["id"]], policy, row["values"])
-                record.write(dict(row["values"]))
-                _check_written(record, policy, row["values"])
+                values = {**_form_values(model, row["values"], policy, record), **row["values"]}
+                record.write(values)
+                _check_written(record, policy, values)
                 return {"row": index, "status": "updated", "id": record.id}
             keys = env["botify.agent.operation"]
             key = row.get("key")
@@ -522,13 +531,16 @@ def _batch_row(env, model, op, index, row, rules, policy):
         return {"row": index, "status": "failed", "code": refusal.code, "message": str(refusal)[:500]}
     except Exception as failure:  # noqa: BLE001 - a row's failure is reported, the others still run
         normalized = errors.normalize(env, failure)
-        return {"row": index, "status": "failed", "code": normalized["code"], "message": normalized["message"]}
+        return {
+            "row": index, "status": "failed", "code": normalized["code"], "message": normalized["message"],
+            **({"fields": normalized["fields"]} if "fields" in normalized else {}),
+        }
 
 
 def check_operation(env, operation):
     """Structural checks (the grant is authentic; this is defence in depth)."""
     op = operation.get("op")
-    if op not in classify.READ_OPS and op not in ("create", "write", "unlink", "call") + classify.BATCH_OPS:
+    if op not in classify.READ_OPS and op not in ("create", "write", "unlink") + classify.CALL_OPS + classify.BATCH_OPS:
         # Botify uses this exact message to detect older addon versions.
         _refuse("unknown operation")
     model = operation.get("model")
@@ -559,9 +571,12 @@ def check_operation(env, operation):
             raise OperationError("ACCESS_DENIED", env._("this model is not available to the agent"))
         if op not in classify.READ_OPS and not model.startswith(classify.SKIPPED_MODEL_PREFIXES) and model not in env:
             raise OperationError("RECORD_NOT_FOUND", env._("model %s does not exist", model))
-    if op == "call" and not (isinstance(operation.get("method"), str) and METHOD.match(operation["method"])):
-        raise OperationError("METHOD_NOT_ALLOWED", env._("only public business methods can be called"))
-    if op in ("write", "unlink", "call"):
+    if op in classify.CALL_OPS and not (isinstance(operation.get("method"), str) and METHOD.match(operation["method"])):
+        raise OperationError(
+            "METHOD_NOT_ALLOWED", env._("only public business methods can be called"),
+            errors.gap(model, operation.get("method"), "private_method"),
+        )
+    if op in ("write", "unlink") + classify.CALL_OPS:
         operation["ids"] = _ids(env, operation.get("ids"), LIMITS["bulk"])
     elif op in ("read", "open_record"):
         operation["ids"] = _ids(env, operation.get("ids"), LIMITS["records"] if op == "read" else 1)
@@ -575,11 +590,36 @@ def check_operation(env, operation):
             _refuse(env._("name_search_batch takes 1 to at most %d texts", LIMITS["references"]))
         if not all(isinstance(n, str) and 0 < len(n) <= 200 for n in names):
             _refuse(env._("texts must be 1 to 200 characters"))
-    if op == "call" and not all(
+    if op in classify.CALL_OPS and not all(
         isinstance(v, (str, int, float, bool)) or v is None for v in (operation.get("kwargs") or {}).values()
     ):
         _refuse(env._("business action arguments are plain values"))
+    if op == "call_wizard":
+        _wizard_steps(env, operation.get("wizards"))
     return operation
+
+
+def _wizard_steps(env, steps):
+    """The answers to the dialogs a business action opens, in order: model, button, plain values."""
+    if not isinstance(steps, list) or not 1 <= len(steps) <= WIZARD_STEPS:
+        _refuse(env._("wizards takes 1 to %d dialogs", WIZARD_STEPS))
+    for step in steps:
+        if not isinstance(step, dict) or not set(step) <= {"model", "button", "values"}:
+            _refuse(env._("invalid dialog answer"))
+        name, button, values = step.get("model"), step.get("button"), step.setdefault("values", {})
+        if not isinstance(name, str) or not MODEL.fullmatch(name) or name not in env:
+            raise OperationError("RECORD_NOT_FOUND", env._("model %s does not exist", name))
+        if not isinstance(button, str) or not METHOD.match(button):
+            raise OperationError(
+                "METHOD_NOT_ALLOWED", env._("only public business methods can be called"),
+                errors.gap(name, button, "private_method"),
+            )
+        if not isinstance(values, dict) or not all(
+            isinstance(v, (str, int, float, bool)) or v is None for v in values.values()
+        ):
+            _refuse(env._("dialog values are plain values"))
+        if values:
+            _values(env, values)
 
 
 def scoped_env(env, context):
@@ -649,11 +689,55 @@ def _create_record(model, values, policy):
             raise OperationError("VALIDATION_FAILED", model.env._("no employee is linked to your user in the current company"))
         values["employee_id"] = employee.id
     _check_nested_values(model, values, policy)
+    values = {**_form_values(model, values, policy), **values}
     record = model.create(values)
     if model._name == "hr.leave" and not record:
         raise OperationError("VALIDATION_FAILED", model.env._("Odoo did not create the Time Off request. Check the type, allocation and dates."))
     _check_written(record, policy, values)
     return record
+
+
+FORM_SKIPPED_TYPES = ("one2many", "many2many", "binary", "properties", "properties_definition", "json", "html")
+
+
+class _Undo(Exception):
+    """Raised inside a savepoint to roll back whatever an onchange method did on its own."""
+
+
+def _form_values(model, values, policy, records=None):
+    """What the Odoo form would fill in besides the agent's values (Odoo 17+ ``onchange``):
+    only empty-to-set plain fields the agent sees and that ``classify.form_value_ok`` accepts;
+    the agent's values always win."""
+    env = model.env
+    # shortcut: the spec is rebuilt per call (per batch row), fine at LIMITS["bulk"]; cache per model if rows grow.
+    spec = {
+        name: {} for name, field in model._fields.items()
+        if name not in values and field.store and field.type not in FORM_SKIPPED_TYPES and not field.compute
+        and policy.visible(model, name) and not classify.writable_problem(model, name)
+    }
+    if not spec:
+        return {}
+    answer = {}
+    try:
+        with env.cr.savepoint():
+            target = records if records is not None else model
+            answer = target.onchange(dict(values), list(values) if records is not None else [], spec)
+            raise _Undo
+    except _Undo:
+        pass
+    except Exception:  # noqa: BLE001 - the form's help is optional: the create/write still runs and reports itself
+        return {}
+    changed = answer.get("value") or {}
+    rules, mode = classify.field_rules(env), "create" if records is None else "write"
+    filled = {}
+    for name, value in changed.items():
+        if isinstance(value, dict):
+            value = value.get("id")
+        if name not in spec or value is None or value is False or value == "" or (records is not None and records[name]):
+            continue
+        if classify.form_value_ok(env, mode, model, name, value, rules):
+            filled[name] = value
+    return filled
 
 
 def _created_state(record, policy):
@@ -843,17 +927,192 @@ def _check_unchanged(records, expected):
 
 def _json_safe(value):
     if isinstance(value, dict) and value.get("type"):
-        # The method opened a wizard or another screen: it needs the employee.
-        return {"completed": False, "requiresUserAction": str(value.get("name") or value["type"])[:120]}
+        # Dialogs were answered or became questions before this: Odoo kept the work and
+        # only wants to show a screen or a notice next.
+        return {"completed": True, "opened": str(value.get("name") or value["type"])[:120]}
     if value is None or isinstance(value, (bool, int, float, str)):
         return {"completed": True, "returned": value if not isinstance(value, str) else value[:500]}
     return {"completed": True}
 
 
 class _NeedsConfirmation(Exception):
-    def __init__(self, action):
+    def __init__(self, action, answer):
         super().__init__("needs confirmation")
         self.action = action
+        self.answer = answer
+
+
+def _press(records, method, kwargs):
+    """Press a button as the web client does: with the button's own ``context``."""
+    if match := profile.SERVER_ACTION.match(method):
+        # As the Action menu runs it: ``run()`` checks the groups and write access itself.
+        if method not in profile.server_actions(records):
+            raise OperationError("METHOD_NOT_ALLOWED", records.env._("this action is not in the Action menu"),
+                                 errors.gap(records._name, method, "method_not_listed"))
+        action = records.env["ir.actions.server"].browse(int(match[1]))
+        return action.with_context(active_model=records._name, active_id=records[:1].id, active_ids=records.ids).run()
+    context = profile.button_context(records, method, records) if len(records) == 1 else {}
+    if context is None:
+        raise OperationError(
+            "METHOD_NOT_ALLOWED", records.env._("Odoo's button context cannot be evaluated here"),
+            errors.gap(records._name, method, "button_context"),
+        )
+    return getattr(records.with_context(**context), method)(**kwargs)
+
+
+def _action_context(source, action):
+    """The context the web client gives a dialog opened from ``source``: the current one
+    without defaults, the source record as active, then the action's own context."""
+    env = source.env
+    active = {"active_model": source._name}
+    if len(source) == 1:
+        active.update(active_id=source.id, active_ids=source.ids)
+    raw = action.get("context") or {}
+    if isinstance(raw, str):
+        raw = safe_eval(raw, {
+            **active, "uid": env.uid, "context": dict(env.context),
+            "allowed_company_ids": env.companies.ids, "current_company_id": env.company.id,
+        })
+    if not isinstance(raw, dict):
+        raise ValueError("context")
+    kept = {
+        key: value for key, value in source.env.context.items()
+        if not key.startswith(("default_", "search_default_")) and key not in ("group_by", "orderedBy")
+    }
+    return {**kept, **active, **raw}
+
+
+def _dialog_model(source, action, name):
+    """The dialog's model with the web client's context, or an OperationError."""
+    env = source.env
+    if not _is_wizard(action) or action.get("res_model") != name:
+        raise OperationError(
+            "CONFLICT", env._("Odoo did not ask the expected question (%s); run the action again to see it", name),
+            errors.gap(source._name, None, "wizard"),
+        )
+    try:
+        return env[name].with_context(_action_context(source, action))
+    except profile.CONDITION_ERRORS as failure:
+        raise OperationError(
+            "METHOD_NOT_ALLOWED", env._("Odoo's dialog context cannot be evaluated here"),
+            errors.gap(name, None, "button_context"),
+        ) from failure
+
+
+def _open_wizard(source, action, step, policy):
+    """Fill the dialog ``action`` opened with the agent's values and check its button."""
+    model = _dialog_model(source, action, step["model"])
+    if policy.model_hidden(model._name) or policy.privacy.protected(model) or (
+        action.get("res_id") and not model._transient
+    ):
+        # A dialog on a stored record (not a transient wizard) would edit it outside the record's own rules.
+        raise OperationError("ACCESS_DENIED", model.env._("this model is not available to the agent"))
+    values = dict(step["values"])
+    _check_nested_values(model, values, policy)
+    if action.get("res_id"):
+        wizard = model.browse(action["res_id"]).exists()
+        if values:
+            wizard.write(values)
+    else:
+        wizard = model.create(values)
+    reason = profile.button_refusal(model, step["button"], wizard)
+    if reason:
+        raise OperationError(
+            "METHOD_NOT_ALLOWED", "method_not_allowed:%s.%s: %s" % (model._name, step["button"], reason),
+            errors.gap(model._name, step["button"], reason),
+        )
+    return wizard
+
+
+def _dialog_value(field, value):
+    if field.type in ("one2many", "many2many", "binary", "image") or value is None:
+        return None
+    if isinstance(value, models.BaseModel):
+        return value.id or False if field.type == "many2one" else None
+    if isinstance(value, str):
+        return value[:500]
+    if isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:100]
+
+
+def _wizard_question(source, method, action, policy, protected):
+    """The dialog Odoo opened, as a question the agent can answer with ``call_wizard``:
+    its fields with Odoo's defaults and its buttons with their risk class."""
+    env = source.env
+    name = action.get("res_model")
+    fallback = {**_confirmation(env, action, protected), "gap": errors.gap(source._name, method, "wizard")}
+    if (
+        protected or not isinstance(name, str) or name not in env or policy.model_hidden(name)
+        or policy.privacy.protected(env[name]) or (action.get("res_id") and not env[name]._transient)
+        or config.button_mode(env) != "confirm" or classify.write_refused(env, name)
+    ):
+        return fallback
+    try:
+        model = _dialog_model(source, action, name)
+        wizard = model.browse(action["res_id"]).exists() if action.get("res_id") else model.new(model.default_get(list(model._fields)))
+    except (OperationError, AccessError, *profile.CONDITION_ERRORS):
+        return fallback
+    # shortcut: fields and buttons come from the model's default form, not a view the action names; read it if a gap shows.
+    arch = profile._form_arch(model)
+    user = env.user
+    fields_ = {}
+    for node in arch.iter("field") if arch is not None else ():
+        field_name = node.get("name")
+        field = model._fields.get(field_name)
+        if field is None or field_name in fields_ or any(parent.tag == "field" for parent in node.iterancestors()):
+            continue
+        chain = (node, *node.iterancestors())
+        if not all(user.has_groups(element.get("groups")) for element in chain if element.get("groups")):
+            continue
+        try:
+            if any(profile.hidden(wizard, element.get("invisible")) for element in chain
+                   if element.get("invisible") not in (None, "", "0", "False")):
+                continue
+        except profile.CONDITION_ERRORS:
+            pass  # shown: the employee may need it
+        if not policy.visible(model, field_name):
+            continue
+        meta = {"type": field.type, "string": field.string}
+        if field.required or node.get("required") in ("1", "True"):
+            meta["required"] = True
+        if field.readonly or node.get("readonly") in ("1", "True"):
+            meta["readonly"] = True
+        try:
+            if field.type == "selection":
+                meta["selection"] = [[value, label] for value, label in field._description_selection(env)][:SELECTION_CHOICES]
+            elif field.relational:
+                meta["relation"] = field.comodel_name
+            value = _dialog_value(field, wizard[field_name])
+        except (AccessError, *profile.CONDITION_ERRORS):
+            return fallback
+        if value is not None:
+            meta["value"] = value
+        fields_[field_name] = meta
+        if len(fields_) >= WIZARD_FIELDS:
+            break
+    buttons = []
+    for button_name, button in profile.usable_buttons(model).items():
+        # A dialog may repeat a button under other conditions (Pay: one or several payments).
+        if profile.button_refusal(model, button_name, wizard):
+            continue
+        buttons.append({
+            "name": button_name, "label": button["label"],
+            "riskClass": classify.dialog_button_class(env, name, button_name, button["label"]),
+            **({"confirm": button["confirm"][:200]} if button["confirm"] else {}),
+        })
+    if not buttons:
+        return fallback
+    title = str(action.get("name") or model._description or name)[:120]
+    return {
+        "wizard": {"model": name, "title": title, "fields": fields_, "buttons": buttons},
+        "message": env._(
+            "Odoo asked a question before finishing (%s), so nothing was changed yet. Tell the employee what it asks "
+            "and agree the answer, then run the same action again with wizards: the dialogs answered so far "
+            "plus {model: %s, button: <one of its buttons>, values: <fields to change>}.",
+            title, name,
+        ),
+    }
 
 
 def _is_wizard(value):
@@ -932,6 +1191,7 @@ def describe_model(model, policy):
     env, model_name = model.env, model._name
     policy.require_model(model)
     rules = {rule.field: rule.risk_class for rule in env["botify.agent.field_rule"].search([("model", "=", model_name)])}
+    button_mode = config.button_mode(env) == "confirm"
     described = {}
     fields_hidden = False
     for name, field in model._fields.items():
@@ -954,6 +1214,8 @@ def describe_model(model, policy):
                 meta["inverse"] = field.inverse_name
         if classify.writable_problem(model, name):
             meta["readonly"] = True
+        elif button_mode and field.type != "monetary" and profile.money_field(name, field):
+            meta["money"] = True
         if field.required:
             meta["required"] = True
             # Required with no default (and not computed): a create must set it.
@@ -964,20 +1226,62 @@ def describe_model(model, policy):
             meta["key"] = True
         if name in rules:
             meta["riskClass"] = rules[name]
+        if "readonly" not in meta and classify.status_floor(model, name, field):
+            meta["riskClass"] = classify.stricter(meta.get("riskClass", "low_write"), "high_write")
         meta.update(_field_uses(model, field, policy))
         described[name] = meta
     methods = [
         {"name": row.method, "riskClass": row.risk_class, "description": row.description or row.method, "params": row.schema(),
          "maxRecords": row.max_records if row.record_arity == "many" else 1}
-        for row in env["botify.agent.method"].search([("model", "=", model_name), ("active", "=", True)])
+        for row in env["botify.agent.method"].search([("model", "=", model_name), ("raise_only", "=", False)])
     ]
+    if button_mode and not classify.write_refused(env, model_name):
+        listed = set(env["botify.agent.method"].with_context(active_test=False).search(
+            [("model", "=", model_name), "|", ("raise_only", "=", False), ("active", "=", False)]).mapped("method"))
+        # Form buttons the employee's groups allow; whether one shows on a record is checked when it runs.
+        for name, button in sorted(profile.usable_buttons(model).items())[:BUTTONS]:
+            if name not in listed and METHOD.fullmatch(name):
+                methods.append({
+                    "name": name, "riskClass": classify.raised(env, model_name, name, classify.button_class(model_name, name, button["label"])),
+                    "description": capabilities._short(button["label"] or name), "params": classify.EMPTY_SCHEMA,
+                    "maxRecords": 1, "button": True,
+                })
+        for name, found in profile.server_actions(model).items():
+            risk = name not in listed and len(methods) < BUTTONS * 2 and classify.server_action_class(env, model_name, name, found)
+            if risk:
+                methods.append({
+                    "name": name, "riskClass": classify.raised(env, model_name, name, risk),
+                    "description": capabilities._short(found["label"] or name), "params": classify.EMPTY_SCHEMA,
+                    "maxRecords": 1, "button": True,
+                })
     title = env["ir.model"]._get(model_name).name or model_name
     result = {"model": model_name, "name": title, "fields": described, "methods": methods}
+    if status := _status(model, policy, described):
+        result["status"] = status
     if fields_hidden:
         result["fieldsHidden"] = True
     if classify.write_refused(env, model_name):
         result["writeRefused"] = True
     return result
+
+
+def _status(model, policy, described):
+    """The workflow status in the comodel's own order, and (when the employee cannot set it) the actions that move it."""
+    name, clickable, _statusbar = profile.status_field(model)
+    if name not in described:
+        return None
+    field = model._fields[name]
+    if field.type == "selection":
+        values = described[name].get("selection") or []
+    else:
+        stages = model.env[field.comodel_name]
+        if policy.model_hidden(stages._name) or not stages.has_access("read"):
+            return None
+        values = [[stage.id, stage.display_name] for stage in stages.search([], limit=SELECTION_CHOICES)]
+    status = {"field": name, "values": values}
+    if not clickable and (actions := classify.business_actions(model)):
+        status["changedBy"] = actions[:12]
+    return status
 
 
 def _currencies(model, policy, field, domain, records, complete):
@@ -1204,13 +1508,14 @@ def run(env, operation):
         for name in operation["values"]:
             problem = classify.writable_problem(model, name)
             if problem:
-                raise OperationError("OPERATION_REFUSED", problem)
+                raise OperationError("OPERATION_REFUSED", problem, classify.problem_gap(model, problem))
         records = _existing(model, operation["ids"], policy, operation["values"])
         _check_nested_values(model, operation["values"], policy)
         _check_unchanged(records, operation.get("expectedWriteDate"))
-        records.write(dict(operation["values"]))
-        _check_written(records, policy, operation["values"])
-        return {"ids": records.ids, "updated": len(records)}, None
+        filled = _form_values(model, operation["values"], policy, records) if len(records) == 1 else {}
+        records.write({**filled, **operation["values"]})
+        _check_written(records, policy, {**filled, **operation["values"]})
+        return {"ids": records.ids, "updated": len(records), **({"filled": sorted(filled)} if filled else {})}, None
     if op in classify.BATCH_OPS:
         rules = classify.field_rules(env)
         rows = [_batch_row(env, model, op, index, row, rules, policy) for index, row in enumerate(operation["rows"])]
@@ -1220,21 +1525,29 @@ def run(env, operation):
         names = list(_labels(records, policy).values())
         records.unlink()
         return {"deleted": operation["ids"], "names": names}, None
-    if op == "call":
-        # classify() already required an active registry row and a valid contract.
+    if op in classify.CALL_OPS:
+        # classify() already checked the contract, the button and every dialog's button.
         records = _existing(model, operation["ids"], policy)
         _check_unchanged(records, operation.get("expectedWriteDate"))
+        protected = not policy.privacy.scope(model).is_true() or policy.privacy.protected(model)
         try:
             with env.cr.savepoint():
-                returned = getattr(records, operation["method"])(**(operation.get("kwargs") or {}))
+                source, method = records, operation["method"]
+                returned = _press(source, method, operation.get("kwargs") or {})
+                for step in operation.get("wizards") or ():
+                    source, method = _open_wizard(source, returned, step, policy), step["button"]
+                    returned = _press(source, method, {})
                 if _is_wizard(returned):
-                    raise _NeedsConfirmation(returned)
+                    # Asked inside the savepoint: defaults are what Odoo computed after the button.
+                    # Only personal models stay closed: a privacy scope already admitted these records.
+                    raise _NeedsConfirmation(returned, _wizard_question(
+                        source, method, returned, policy, policy.privacy.protected(model),
+                    ))
         except _NeedsConfirmation as question:
             # Odoo asked a question (backorder, consumption) instead of finishing; its
             # partial changes are rolled back so "not done" is the whole truth.
-            protected = not policy.privacy.scope(model).is_true() or policy.privacy.protected(model)
-            return {"completed": False, "ids": records.ids, **_confirmation(env, question.action, protected)}, None
-        if not policy.privacy.scope(model).is_true() or policy.privacy.protected(model):
+            return {"completed": False, "ids": records.ids, **question.answer}, None
+        if protected:
             # Protected business methods can return a record-derived scalar or action label.
             returned = {"type": "ir.actions.act_window"} if isinstance(returned, dict) and returned.get("type") else None
         return dict(_json_safe(returned), ids=records.ids), None

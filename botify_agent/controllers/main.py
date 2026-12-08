@@ -210,7 +210,7 @@ class BotifyAgentController(http.Controller):
         try:
             risk = classify.classify(env, operation)
         except classify.Refused as refusal:
-            raise OperationError(refusal.code, str(refusal)) from refusal
+            raise OperationError(refusal.code, str(refusal), gap=refusal.gap) from refusal
         # The grant must be strictly stricter or the very same class: a financial
         # change is not covered by a grant for another top class (destructive).
         if risk != granted["riskClass"] and classify.RANK[risk] >= classify.RANK[granted["riskClass"]]:

@@ -52,6 +52,12 @@ class BotifyAgentOperation(models.Model):
     )
     error_code = fields.Char(readonly=True)
     error_message = fields.Char(readonly=True)
+    gap_reason = fields.Char(
+        "Capability gap", readonly=True, index=True,
+        help="Why the agent could not do this (a refused button, field or method), for coverage reports.",
+    )
+    gap_model = fields.Char("Gap model", readonly=True)
+    gap_target = fields.Char("Gap target", readonly=True, help="The button, method or field the agent could not use.")
     latency_ms = fields.Integer(readonly=True)
     result_json = fields.Text(readonly=True, help="Kept briefly so a replayed grant gets the same answer.")
 
@@ -148,6 +154,10 @@ class BotifyAgentOperation(models.Model):
             values["status"] = "done"
         else:
             values.update(status="failed", error_code=answer["error"]["code"], error_message=answer["error"]["message"])
+        body = answer.get("result") if answer["ok"] else answer.get("error")
+        gap = body.get("gap") if isinstance(body, dict) else None
+        if gap:
+            values.update(gap_reason=gap["reason"], gap_model=gap.get("model"), gap_target=gap.get("target"))
         self.sudo().write(values)
 
     def answer(self):

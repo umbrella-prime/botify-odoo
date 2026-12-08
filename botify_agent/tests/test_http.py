@@ -335,6 +335,7 @@ class TestBotifyAgentHttp(HttpCase):
                 _payload, token = self.grant({"op": "write", "model": model, "ids": [1], "values": values})
                 self.assertEqual(self.execute(token)["error"], {
                     "code": "OPERATION_REFUSED", "message": "model_not_writable:%s" % model,
+                    "gap": {"reason": "model_not_writable", "model": model},
                 })
 
     def test_other_mutations_of_protected_models_are_refused(self):
@@ -349,6 +350,7 @@ class TestBotifyAgentHttp(HttpCase):
                 _payload, token = self.grant(dict(operation, model="res.users"))
                 self.assertEqual(self.execute(token)["error"], {
                     "code": "OPERATION_REFUSED", "message": "model_not_writable:res.users",
+                    "gap": {"reason": "model_not_writable", "model": "res.users"},
                 })
 
     def test_nested_bank_account_creates_updates_and_deletes_are_refused(self):
@@ -358,6 +360,7 @@ class TestBotifyAgentHttp(HttpCase):
                 _payload, token = self.grant(self.write_op({"bank_ids": [command]}))
                 self.assertEqual(self.execute(token)["error"], {
                     "code": "OPERATION_REFUSED", "message": "model_not_writable:res.partner.bank",
+                    "gap": {"reason": "model_not_writable", "model": "res.partner.bank"},
                 })
 
     def test_task_assignee_links_keep_their_existing_risk_classes(self):
@@ -394,12 +397,32 @@ class TestBotifyAgentHttp(HttpCase):
         self.assertEqual(classify.classify(self.env, operation), "low_write")
         self.assertEqual(classify.classify(self.env, dict(operation, op="write", ids=[1])), "low_write")
 
+    def test_a_refusal_is_audited_as_a_capability_gap_without_values(self):
+        payload, token = self.grant(
+            {"op": "call", "model": "res.partner", "method": "action_x_unknown", "ids": [self.partner.id]},
+            risk_class="high_write",
+        )
+        error = self.execute(token)["error"]
+        self.assertEqual(error["code"], "METHOD_NOT_ALLOWED")
+        gap = {"reason": "not_a_button", "model": "res.partner", "target": "action_x_unknown"}
+        self.assertEqual(error["gap"], gap)
+        with self.registry.cursor() as cr:
+            row = api.Environment(cr, SUPERUSER_ID, {})["botify.agent.operation"].search([("call_id", "=", payload["callId"])])
+            self.assertEqual((row.gap_reason, row.gap_model, row.gap_target), tuple(gap.values()))
+        # A field write: the gap never carries the value written, nor an invented field name.
+        payload, token = self.grant(self.write_op({"x_secret_note": "Customer said hi"}))
+        error = self.execute(token)["error"]
+        # The name was invented, so it may be customer text: the gap keeps no target.
+        self.assertEqual(error["gap"], {"reason": "unknown_field", "model": "res.partner"})
+        self.assertNotIn("Customer said hi", json.dumps(error))
+
     def test_admin_can_refuse_writes_to_extra_models(self):
 
         config.write_parameter(self.env, "botify_agent.refused_write_models", " res.partner.category, , res.partner  ")
         _payload, token = self.grant(self.write_op({"phone": "123"}))
         self.assertEqual(self.execute(token)["error"], {
             "code": "OPERATION_REFUSED", "message": "model_not_writable:res.partner",
+            "gap": {"reason": "model_not_writable", "model": "res.partner"},
         })
         _payload, token = self.grant({"op": "describe_model", "model": "res.partner"}, risk_class="read")
         self.assertTrue(self.execute(token)["result"]["writeRefused"])
@@ -407,6 +430,7 @@ class TestBotifyAgentHttp(HttpCase):
         _payload, token = self.grant(self.write_op({"category_id": [[0, 0, {"name": "New"}]]}))
         self.assertEqual(self.execute(token)["error"], {
             "code": "OPERATION_REFUSED", "message": "model_not_writable:res.partner.category",
+            "gap": {"reason": "model_not_writable", "model": "res.partner.category"},
         })
 
     def test_odoo_refuses_a_grant_weaker_than_its_own_classification(self):
@@ -491,7 +515,10 @@ class TestBotifyAgentHttp(HttpCase):
         with patch.object(type(self.env["res.partner"]), "open_commercial_entity", asks):
             answer = self.execute(token)
         self.assertIs(answer["result"]["completed"], False, answer)
-        self.assertEqual(answer["result"]["needsConfirmation"], {"wizard": "res.partner", "title": "Are you sure?"})
+        # The dialog comes back as a question the agent can answer with call_wizard.
+        wizard = answer["result"]["wizard"]
+        self.assertEqual((wizard["model"], wizard["title"]), ("res.partner", "Are you sure?"))
+        self.assertTrue(wizard["buttons"])
         self.assertIn("nothing was changed", answer["result"]["message"])
         self.assertNotIn("client", answer)
         self.partner.invalidate_recordset()
